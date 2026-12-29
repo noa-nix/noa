@@ -515,7 +515,7 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 		}
 		a.Show(board)
 		a.Keep()
-		a.Note("Checked and valid: " + size(c) + ". Nothing was applied.")
+		a.Note("\nChecked and valid: " + size(c) + ". Nothing was applied.")
 		return "", nil, ctx.Err()
 	}
 
@@ -728,7 +728,7 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 	}
 	p.Do(func() {
 		if commit != nil {
-			p.save.End(ui.Done, commit.ID+" in your configuration, not pushed")
+			p.save.End(ui.Done, commit.ID+", not pushed")
 		} else {
 			p.save.End(ui.Done, "your configuration stays as it is")
 		}

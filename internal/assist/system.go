@@ -27,6 +27,7 @@ var reports = map[string]struct {
 	"errors":    {"Reading recent errors", [][]string{{"journalctl", "-b", "-p", "err", "-n", "80", "--no-pager", "-o", "short-iso", "--no-hostname"}}},
 	"hardware":  {"Looking at the hardware", nil},
 	"sensors":   {"Reading temperatures and fans", nil},
+	"restart":   {"Checking whether a restart is due", nil},
 }
 
 func topics() []string { return slices.Sorted(maps.Keys(reports)) }
@@ -42,6 +43,11 @@ func (s *Session) report(ctx context.Context, a map[string]string) (string, erro
 		return hardware(), nil
 	case "sensors":
 		return sensors("/sys/class/hwmon"), nil
+	case "restart":
+		if parts := RestartFor(); len(parts) > 0 {
+			return "A restart is due: the active system has a newer " + strings.Join(parts, " and ") + " than the one that was loaded when the computer started. It is not urgent unless it fixes a problem.", nil
+		}
+		return "No restart is due.", nil
 	}
 	var parts []string
 	for _, c := range r.cmds {

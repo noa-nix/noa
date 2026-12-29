@@ -201,9 +201,15 @@ func (u *UI) print(style, text string) {
 	u.draw()
 }
 
+// Say prints an answer of the AI.
 func (u *UI) Say(text string) {
 	width, _ := u.size()
-	u.print("", "\n"+strings.Join(wrap(text, min(width, maxW)), "\n")+"\n")
+	width = min(width, maxW)
+	lines := wrap(text, width) // the marks mean something without colours, too
+	if u.Interactive {
+		lines = format(text, width, true)
+	}
+	u.print("", "\n"+strings.Join(lines, "\n")+"\n")
 }
 func (u *UI) Raw(text string)     { u.print("", text) }
 func (u *UI) Note(text string)    { u.print(dim, text) }
@@ -371,7 +377,7 @@ func (u *UI) Ask(ctx context.Context, question string) (string, bool) {
 		return "", false
 	}
 	defer u.Pause()()
-	fmt.Fprintf(u.out, "%s%s%s ", bold, question, reset)
+	fmt.Fprintf(u.out, "%s%s%s ", yellow, question, reset)
 	var line []byte
 	buf := make([]byte, 4096)
 	for {

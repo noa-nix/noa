@@ -205,7 +205,10 @@ func (b *Board) lines(width, rows int, now time.Time) []string {
 	if len(b.Rows) > 0 {
 		name := 24
 		if !slices.ContainsFunc(b.Rows, func(r Row) bool { return r.From != "" }) {
-			name = 32 // there is room without versions
+			name = 21 // in line with the stages
+			for _, r := range b.Rows {
+				name = min(32, max(name, length(r.Name)+3))
+			}
 		}
 		part := []string{bold + b.Heading + reset}
 		for _, r := range b.Rows[:min(rows, len(b.Rows))] {
@@ -221,7 +224,7 @@ func (b *Board) lines(width, rows int, now time.Time) []string {
 		parts = append(parts, part)
 	}
 	if b.Note != "" {
-		parts = append(parts, wrap(b.Note, width))
+		parts = append(parts, format(b.Note, width, false))
 	}
 	if b.Question != "" {
 		parts = append(parts, append([]string{yellow + cut(b.Question, width) + reset}, options(b.Options, width)...))
@@ -259,7 +262,7 @@ func stage(s *Stage, width int, now time.Time) []string {
 	if s.Quiet {
 		took = ""
 	}
-	out := []string{join(width, icon, cell{name, title(s.Name), 21}, cell{text, s.Text, width - 33}, cell{dim, fmt.Sprintf("%8s", took), 8})}
+	out := []string{join(width, icon, cell{name, title(s.Name), 21}, cell{text, s.Text, width - 30}, cell{dim, fmt.Sprintf("%5s", took), 5})}
 	for _, sub := range s.Subs {
 		out = append(out, join(width, cell{"", "", 25}, cell{dim, sub[0], 40}, cell{dim, sub[1], 0}))
 	}
