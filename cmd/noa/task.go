@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec"
 	"slices"
 	"strings"
@@ -59,22 +61,23 @@ func (a *app) follow(b *ui.Board, s *ui.Stage) {
 // plan is the screen of an update from start to end.
 type plan struct {
 	*ui.Board
-	find, check, explain, build, save, activate *ui.Stage
-	began                                       time.Time
+	find, own, check, explain, build, save, activate *ui.Stage
+	began                                            time.Time
 }
 
 // update moves the inputs, and builds and applies the result. It returns the
-// message for the AI if that needs its help.
-func (a *app) update(ctx context.Context, inputs []string, prompt string, explains bool) (string, error) {
+// message for the AI if that needs its help. With names, it moves only those.
+func (a *app) update(ctx context.Context, inputs, names []string, prompt string, explains bool) (string, error) {
 	p := &plan{began: time.Now(),
 		find:     &ui.Stage{Name: "Find updates", Expect: or(a.times.Find, 30*time.Second)},
+		own:      &ui.Stage{Name: "Your packages", Expect: time.Second},
 		check:    &ui.Stage{Name: "Plan", Expect: or(a.times.Plan, 50*time.Second)},
 		explain:  &ui.Stage{Name: "Explain"},
 		build:    &ui.Stage{Name: "Download and build", Expect: 3 * time.Minute},
 		save:     &ui.Stage{Name: "Save"},
 		activate: &ui.Stage{Name: "Switch", Expect: or(a.times.Switch, 20*time.Second)},
 	}
-	p.Board = &ui.Board{Title: "Updating " + a.host, Stages: []*ui.Stage{p.find, p.check, p.explain, p.build, p.save, p.activate}}
+	p.Board = &ui.Board{Title: "Updating " + a.host, Stages: []*ui.Stage{p.find, p.own, p.check, p.explain, p.build, p.save, p.activate}}
 	known := a.times.known()
 	p.Right = func(left time.Duration) string {
 		switch {
@@ -99,7 +102,26 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 	a.follow(p.Board, p.find)
 	a.Show(p.Board)
 
-	moved, stale, err := a.session.UpdateInputs(ctx, inputs)
+	var own []*assist.Own
+	var ownErr error
+	looked := make(chan struct{})
+	go func() {
+		defer close(looked)
+		own, ownErr = a.session.FindPackages(ctx)
+	}()
+	var err error
+	if len(names) > 0 {
+		<-looked
+		if inputs, own, err = a.named(names, inputs, own); err != nil {
+			return "", err
+		}
+	}
+	var moved string
+	var stale nix.Stale
+	if len(names) == 0 || len(inputs) > 0 {
+		moved, stale, err = a.session.UpdateInputs(ctx, inputs)
+	}
+	<-looked
 	p.Do(func() { p.Refresh = nil })
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -110,32 +132,60 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 		a.Error("Fetching the updates failed: " + assist.Cause(err))
 		return prompt + "\n\n" + a.talk.Problem("Fetching the updates failed, so nothing was updated. Explain the user what is wrong and what they can do", err), nil
 	}
+	if ownErr != nil {
+		return "", ownErr
+	}
+	for _, o := range own {
+		if o.Unanswered {
+			stale.Silent = append(stale.Silent, o.Name)
+		}
+	}
 	silent := unanswered(stale, a.session.UseGH)
 	local := ""
 	if len(stale.Changed) > 0 {
 		local = assist.Printable(strings.Join(stale.Changed, ", ")) + " stays as it is: its folder has changes that are not committed."
 	}
-	if moved == "" {
-		sources, err := a.session.Sources(inputs)
-		if err != nil {
-			return "", err
+	sources, err := a.session.Sources(inputs)
+	if err != nil {
+		return "", err
+	}
+	if len(names) > 0 && len(inputs) == 0 {
+		sources = nil
+	}
+	p.Do(func() {
+		text := fmt.Sprintf("checked %d sources, none has anything new", len(sources))
+		if len(sources) == 0 {
+			text = "only your packages"
 		}
+		p.find.End(ui.Done, cmp.Or(moved, text))
+	})
+	a.follow(nil, nil)
+	ownNews, updated, err := a.packages(ctx, p, own, len(names) > 0)
+	if err != nil {
+		return "", err
+	}
+	if moved == "" && updated == "" {
 		if silent == "" {
 			a.times.learn(&a.times.Find, time.Since(p.began))
 		}
 		p.Do(func() {
-			p.Title, p.Right, p.Stages = a.host+" is up to date", nil, p.Stages[:1]
-			p.find.End(ui.Done, fmt.Sprintf("checked %d sources, none has anything new", len(sources)))
+			p.Title, p.Right, p.Stages = a.host+" is up to date", nil, p.Stages[:2]
 			if silent != "" {
 				p.Title = "Could not check everything"
-				p.find.End(ui.Failed, fmt.Sprintf("%d of %d sources did not answer", len(stale.Silent)+len(stale.Limited), len(sources)))
+				p.find.End(ui.Failed, fmt.Sprintf("%d did not answer", len(stale.Silent)+len(stale.Limited)))
 			}
 			p.Heading = "What you have"
 			for _, s := range sources {
 				p.Rows = append(p.Rows, ui.Row{Name: s.Name, Text: s.Age(time.Now())})
 			}
+			for _, o := range own {
+				p.Rows = append(p.Rows, ui.Row{Name: o.Name, Text: o.Version + ", " + state(o)})
+			}
 		})
 		a.Keep()
+		if ownNews != "" {
+			a.Warn("\n" + ownNews)
+		}
 		if local != "" {
 			a.Warn("\n" + local)
 		}
@@ -147,23 +197,22 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 		a.restart()
 		return "", nil
 	}
+	if ownNews != "" {
+		a.Warn(ownNews)
+	}
 	if local != "" {
 		a.Warn(local)
 	}
 	if silent != "" {
 		a.Warn(silent + "\nThey stay as they are.")
 	}
-	p.Do(func() {
-		p.find.End(ui.Done, moved)
-		p.check.Start("Working out what to download and build")
-	})
+	p.Do(func() { p.check.Start("Working out what to download and build") })
 	a.times.learn(&a.times.Find, p.find.Took())
-	a.follow(nil, nil)
 	c, err := a.session.Check(ctx)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	facts := prompt + "\n\nUpdated inputs: " + moved + "\n"
+	facts := prompt + "\n\nUpdated inputs: " + cmp.Or(moved, "none") + "\nUpdated packages of the configuration itself: " + cmp.Or(updated, "none") + "\n"
 	if err != nil {
 		p.Do(func() { p.check.End(ui.Failed, "the new versions do not fit your configuration yet") })
 		a.Keep()
@@ -177,7 +226,7 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 	a.times.learn(&a.times.Plan, p.check.Took())
 	facts += "The configuration was already checked and is valid.\n" + c.Describe(150)
 	if !explains {
-		p.Do(func() { p.Stages = p.Stages[:2] })
+		p.Do(func() { p.Stages = p.Stages[:3] })
 		a.Keep()
 		return facts, nil
 	}
@@ -186,6 +235,104 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 		next = a.broken(broken)
 	}
 	return next, err
+}
+
+// named picks the sources and packages with these names.
+func (a *app) named(names, inputs []string, own []*assist.Own) ([]string, []*assist.Own, error) {
+	sources, err := a.session.Sources(inputs)
+	if err != nil {
+		return nil, nil, err
+	}
+	var in []string
+	var pkgs []*assist.Own
+	for _, n := range names {
+		i := slices.IndexFunc(own, func(o *assist.Own) bool { return o.Name == n })
+		switch {
+		case i >= 0:
+			pkgs = append(pkgs, own[i])
+		case slices.ContainsFunc(sources, func(s nix.Source) bool { return s.Name == n }):
+			in = append(in, n)
+		default:
+			return nil, nil, fmt.Errorf("%s is neither a source nor a package of your own. All other programs are updated together: noa update\nTo ask in your own words, put the sentence in quotes", n)
+		}
+	}
+	return in, pkgs, nil
+}
+
+// packages updates those packages of the configuration itself that have a newer
+// release and no note against it, unless the user named them. It returns what
+// the user should know, and what was updated.
+func (a *app) packages(ctx context.Context, p *plan, own []*assist.Own, named bool) (news, updated string, err error) {
+	var todo []*assist.Own
+	for _, o := range own {
+		if o.New != "" && (named || o.Note == "") {
+			todo = append(todo, o)
+		}
+	}
+	p.Do(func() { p.own.Start("Looking for newer versions") })
+	if len(todo) > 0 {
+		var mu sync.Mutex
+		trackers := map[string]*nix.Tracker{}
+		p.Do(func() {
+			p.own.Expect = 2 * time.Minute
+			p.Refresh = func() {
+				mu.Lock()
+				defer mu.Unlock()
+				p.own.Subs = nil
+				for _, name := range slices.Sorted(maps.Keys(trackers)) {
+					if x := trackers[name].Snapshot().Active; len(x) > 0 && len(p.own.Subs) < 3 {
+						p.own.Subs = append(p.own.Subs, [2]string{x[0].Name, x[0].Verb + " " + ui.Clock(time.Since(x[0].Start))})
+					}
+				}
+			}
+		})
+		a.follow(p.Board, p.own)
+		err = a.session.UpdatePackages(ctx, todo, func(o *assist.Own) *nix.Tracker {
+			mu.Lock()
+			defer mu.Unlock()
+			trackers[o.Name] = nix.NewTracker()
+			return trackers[o.Name]
+		})
+		a.follow(nil, nil)
+		p.Do(func() { p.Refresh = nil })
+		if err != nil {
+			return "", "", err
+		}
+	}
+	var lines, done []string
+	for _, o := range own {
+		switch {
+		case o.Updated:
+			done = append(done, o.Name+" "+o.Version+" -> "+o.New)
+		case o.Failed != "":
+			lines = append(lines, fmt.Sprintf("%s stays at %s. There is a %s, but %s.", o.Name, o.Version, o.New, o.Failed))
+		case o.Held():
+			lines = append(lines, fmt.Sprintf("%s %s is out. It stays at %s, because a note in its file says:\n   %s\n   To update it anyway: noa update %s", o.Name, o.New, o.Version, o.Note, o.Name))
+		}
+	}
+	news, updated = assist.Printable(strings.Join(lines, "\n")), strings.Join(done, ", ")
+	p.Do(func() {
+		switch {
+		case updated != "":
+			p.own.End(ui.Done, strings.ReplaceAll(updated, "->", "→"))
+		case news != "":
+			p.own.End(ui.Done, "nothing updated, see the notes")
+		default:
+			p.own.End(ui.Done, fmt.Sprintf("checked %d, none has a newer version", len(own)))
+		}
+	})
+	return news, updated, nil
+}
+
+// state describes a package that was not updated.
+func state(o *assist.Own) string {
+	switch {
+	case o.Why != "":
+		return "not checked: " + o.Why
+	case o.New != "" && !o.Unused:
+		return o.New + " is out"
+	}
+	return "the newest version"
 }
 
 // unanswered explains why sources could not be checked, or is empty.
@@ -357,7 +504,7 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 			<-r.done
 		}
 		if p != nil {
-			p.Do(func() { p.Stages = p.Stages[:3] })
+			p.Do(func() { p.Stages = p.Stages[:4] })
 		}
 		a.Show(board)
 		a.Keep()
@@ -369,7 +516,7 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 	defer failed()
 	question := "Apply this?"
 	var j *job
-	early := p != nil && c.OnlyInputs()
+	early := p != nil && c.ByNOA
 	if early {
 		question = "Switch when the build is done?"
 		p.Do(func() { p.build.Start("") })
@@ -416,7 +563,7 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 			return "", nil, nil
 		case key == 'd':
 			a.details(c)
-			if c.OnlyInputs() { // the full list is above now
+			if c.ByNOA { // the full list is above now
 				board.Do(func() { board.Rows = nil })
 			}
 		case key == 'n':
@@ -661,7 +808,7 @@ func rows(c *assist.Checked) []ui.Row {
 	for _, f := range c.Files {
 		what := "Changed file"
 		switch {
-		case f.Path == "flake.lock":
+		case f.Path == "flake.lock" || c.ByNOA:
 			continue
 		case f.Before == nil:
 			what = "New file"
@@ -692,9 +839,14 @@ func tail(s string, n int) string {
 }
 
 func (a *app) details(c *assist.Checked) {
+	if c.ByNOA {
+		a.Note(c.Describe(1000))
+	}
 	for _, f := range c.Files {
 		if f.Path == "flake.lock" {
-			a.Note(c.Describe(1000))
+			if !c.ByNOA {
+				a.Note(c.Describe(1000))
+			}
 			continue
 		}
 		text, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{

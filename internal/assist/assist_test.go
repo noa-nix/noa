@@ -7,12 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/noa-nix/noa/internal/agent"
 	"github.com/noa-nix/noa/internal/nix"
+	"github.com/noa-nix/noa/internal/release"
 	"github.com/noa-nix/noa/internal/repo"
 )
 
@@ -317,4 +319,90 @@ func TestAFolderWithChangesDoesNotHideOtherUpdates(t *testing.T) {
 	if err != nil || !strings.Contains(moved, "nixpkgs") || !slices.Equal(stale.Changed, []string{"app"}) {
 		t.Errorf("%q %+v %v", moved, stale, err)
 	}
+}
+
+const ownFile = `{ pkgs }: pkgs.buildGoModule rec {
+  pname = "NAME";
+  version = "1.0.0";
+  src = pkgs.fetchFromGitHub {
+    owner = "o";
+    repo = "NAME";
+    rev = "v${version}";
+    hash = "sha256-kZvPtUuh2cRsQOOaUcC/ju3EcFsXFoM+BSmsNy6tC/g=";
+  };
+  vendorHash = "sha256-Rhu0Xa8K3X5oy7E8yx04+TJmGxGOQz1Y+yly0KsO6U0=";
+}
+`
+
+// good builds, bad does not, and other is only on another computer.
+func TestUpdatePackages(t *testing.T) {
+	s := session(t)
+	var all []*Own
+	read := func(name string) string {
+		data, err := os.ReadFile(filepath.Join(s.Copy.Dir, name+".nix"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for _, name := range []string{"good", "bad", "other"} {
+		text := strings.ReplaceAll(ownFile, "NAME", name)
+		if err := os.WriteFile(filepath.Join(s.Copy.Dir, name+".nix"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, &Own{Package: release.Parse(name+".nix", []byte(text)), New: "2.0.0"})
+	}
+	const real = "sha256-dbKK/HDwEtrFBoiLEeZd9eAIE4icrVGAhg7owDGlKQI="
+	fake := regexp.MustCompile("vendorHash = \"(.*)\"")
+	s.Run = ownRunner(func(onLine func(string), line string) (string, error) {
+		switch {
+		case strings.HasPrefix(line, "nix store prefetch-file"):
+			return `{"hash":"` + real + `"}`, nil
+		case strings.HasPrefix(line, "nix eval"):
+			return "/nix/store/x.drv", nil
+		case strings.HasPrefix(line, "nix-store -qR"):
+			return "/nix/store/00000000000000000000000000000000-good-2.0.0.drv\n/nix/store/00000000000000000000000000000000-bad-2.0.0.drv\n", nil
+		case strings.HasPrefix(line, "nix build"):
+			name := "good"
+			if strings.Contains(line, "bad") {
+				name = "bad"
+			}
+			if h := fake.FindStringSubmatch(read(name))[1]; h != real {
+				onLine(`@nix {"action":"msg","level":0,"msg":"error: hash mismatch in fixed-output derivation '/nix/store/x.drv':\n  specified: ` + h + `\n  got: ` + real + `"}`)
+				return "", errors.New("mismatch")
+			}
+			if name == "bad" {
+				return "", errors.New("does not compile")
+			}
+		}
+		return "", nil
+	})
+	if err := s.UpdatePackages(t.Context(), all, func(*Own) *nix.Tracker { return nix.NewTracker() }); err != nil {
+		t.Fatal(err)
+	}
+	if !all[0].Updated || all[1].Updated || all[1].Failed == "" || !all[2].Unused {
+		t.Errorf("%+v %+v %+v", all[0], all[1], all[2])
+	}
+	if g := read("good"); !strings.Contains(g, "2.0.0") || strings.Count(g, real) != 2 {
+		t.Error(g)
+	}
+	for _, name := range []string{"bad", "other"} {
+		if read(name) != strings.ReplaceAll(ownFile, "NAME", name) {
+			t.Errorf("%s was not put back:\n%s", name, read(name))
+		}
+	}
+	change := []repo.Change{{Path: "good.nix", After: []byte(read("good"))}}
+	if !s.byNOA(change) {
+		t.Error("noa made this change itself")
+	}
+	change[0].After = append(change[0].After, '#')
+	if s.byNOA(change) {
+		t.Error("somebody else changed the file afterwards")
+	}
+}
+
+type ownRunner func(onLine func(string), line string) (string, error)
+
+func (r ownRunner) Run(_ context.Context, onLine func(string), name string, args ...string) (string, error) {
+	return r(onLine, name+" "+strings.Join(args, " "))
 }

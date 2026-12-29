@@ -73,7 +73,11 @@ func TestFill(t *testing.T) {
 		}
 	}
 	all, _ := Load()
-	if _, err := all["update"].Fill([]string{"my", "driver"}); err == nil || !strings.Contains(err.Error(), "quotes") {
+	short, err := parse("short", "x", []byte("---\ndescription: x\n---\ny"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := short.Fill([]string{"my", "driver"}); err == nil || !strings.Contains(err.Error(), "quotes") {
 		t.Error(err)
 	}
 	if c, _ := Match(all, []string{"install firefox please"}); c != nil {

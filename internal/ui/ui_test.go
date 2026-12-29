@@ -124,3 +124,10 @@ func TestAnimationKeepsTheText(t *testing.T) {
 		t.Errorf("only %d different pictures", len(seen))
 	}
 }
+
+func TestLongMessagesBreakBetweenWords(t *testing.T) {
+	u := &UI{size: func() (int, int) { return 30, 24 }}
+	if got := u.fold("\nshort\n   a note that is too long for this line"); got != "\nshort\n   a note that is too long for\n   this line" {
+		t.Errorf("%q", got)
+	}
+}

@@ -205,8 +205,25 @@ func (u *UI) Say(text string) {
 func (u *UI) Raw(text string)     { u.print("", text) }
 func (u *UI) Note(text string)    { u.print(dim, text) }
 func (u *UI) Success(text string) { u.print(green, text) }
-func (u *UI) Warn(text string)    { u.print(yellow, text) }
-func (u *UI) Error(text string)   { u.print(red, text) }
+func (u *UI) Warn(text string)    { u.print(yellow, u.fold(text)) }
+func (u *UI) Error(text string)   { u.print(red, u.fold(text)) }
+
+// fold breaks lines that are too long between words and keeps their indent.
+func (u *UI) fold(text string) string {
+	width, _ := u.size()
+	var out []string
+	for l := range strings.SplitSeq(text, "\n") {
+		if length(l) <= width {
+			out = append(out, l)
+			continue
+		}
+		indent := l[:len(l)-len(strings.TrimLeft(l, " "))]
+		for _, part := range wrap(l, max(20, min(width, maxW)-len(indent))) {
+			out = append(out, indent+part)
+		}
+	}
+	return strings.Join(out, "\n")
+}
 
 // read waits for input. It never reads while nobody asks, so that programs
 // like sudo get what is typed for them.

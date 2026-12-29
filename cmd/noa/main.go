@@ -122,7 +122,7 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	a.talk = &assist.Talk{Session: s, Chain: chain, ReadOnly: cmd.ReadOnly, Extra: cfg.Instructions}
 
 	if slices.Contains(cmd.Steps, "update-inputs") {
-		next, err := a.update(ctx, cfg.Inputs, prompt, cmd.Explains)
+		next, err := a.update(ctx, cfg.Inputs, rest, prompt, cmd.Explains)
 		if err != nil || next == "" {
 			return err
 		}

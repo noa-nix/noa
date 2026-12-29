@@ -26,11 +26,15 @@ type Session struct {
 	UseGH  bool              // the user allowed to use the login of gh
 	Cache  string            // directory for the package index
 	Notify func(what string) // what is happening, in plain words
+	Tags   func(ctx context.Context, address string) ([]string, error)
 
-	base    string // unchanged second copy, safe to evaluate with a network
-	fetched bool   // the inputs of base are in the store
+	own     map[string][]byte // files of packages as noa updated them
+	base    string            // unchanged second copy, safe to evaluate with a network
+	fetched bool              // the inputs of base are in the store
 	secrets []string
 	checked *Checked
+	lastDrv string
+	lastSum [32]byte // of the files that gave lastDrv
 	options map[string]option
 	index   []pkg
 }
@@ -42,6 +46,7 @@ type Checked struct {
 	Updates []nix.Change
 	Files   []repo.Change
 	Hosts   []string // contacted by the build itself, outside the binary caches
+	ByNOA   bool     // no AI was involved, so it can be built before the approval
 	sum     [32]byte
 }
 
@@ -62,7 +67,7 @@ func New(root, host, tmp, cache string) (*Session, error) {
 	if _, err := r.Copy(base); err != nil {
 		return nil, err
 	}
-	s := &Session{Repo: r, Copy: c, base: base, Host: host, Run: nix.Exec{}, Cache: cache, Notify: func(string) {}}
+	s := &Session{Repo: r, Copy: c, base: base, Host: host, Run: nix.Exec{}, Cache: cache, Notify: func(string) {}, Tags: Tags, own: map[string][]byte{}}
 	return s, s.collectSecrets()
 }
 
@@ -91,7 +96,7 @@ func (s *Session) Check(ctx context.Context) (*Checked, error) {
 		return s.checked, nil
 	}
 	s.Notify("Checking the configuration")
-	drv, err := s.eval(ctx, files, s.attr(s.Copy.Dir, "system.build.toplevel.drvPath"), "--raw")
+	drv, err := s.system(ctx, files)
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +104,8 @@ func (s *Session) Check(ctx context.Context) (*Checked, error) {
 	if _, err := s.Run.Run(ctx, func(l string) { log.WriteString(l + "\n") }, "nix", "build", "--dry-run", "--no-link", drv+"^*"); err != nil {
 		return nil, err
 	}
-	c := &Checked{Drv: drv, Plan: nix.ParsePlan(log.String()), Files: files, sum: sum}
-	if !onlyLock(files) {
+	c := &Checked{Drv: drv, Plan: nix.ParsePlan(log.String()), Files: files, ByNOA: s.byNOA(files), sum: sum}
+	if !c.ByNOA {
 		if c.Hosts, err = s.directDownloads(c.Plan.Build); err != nil {
 			return nil, err
 		}
@@ -112,6 +117,21 @@ func (s *Session) Check(ctx context.Context) (*Checked, error) {
 	c.Updates = nix.Compare(strings.Fields(running), append(c.Plan.Build, c.Plan.Fetch...), s.installed(ctx), true)
 	s.checked = c
 	return c, nil
+}
+
+// system evaluates the whole system in the copy. The last result is kept,
+// because this takes most of the time.
+func (s *Session) system(ctx context.Context, files []repo.Change) (string, error) {
+	sum := fingerprint(files)
+	if s.lastDrv != "" && s.lastSum == sum {
+		return s.lastDrv, nil
+	}
+	drv, err := s.eval(ctx, files, s.attr(s.Copy.Dir, "system.build.toplevel.drvPath"), "--raw")
+	if err != nil {
+		return "", err
+	}
+	s.lastDrv, s.lastSum = drv, sum
+	return drv, nil
 }
 
 // installed returns what the user has on their PATH, as opposed to what only
@@ -126,10 +146,6 @@ func (s *Session) installed(ctx context.Context) []string {
 	}
 	return out
 }
-
-// OnlyInputs reports whether newer inputs are the only change. noa made it
-// itself, so it can be built before the user approves the result.
-func (c *Checked) OnlyInputs() bool { return onlyLock(c.Files) }
 
 // NeedsRestart reports whether parts of the active system load only when the
 // computer starts.

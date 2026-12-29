@@ -1,5 +1,11 @@
 ---
-description: Update the system
+description: Update the system, or only some sources or own packages
+args:
+  - name: name
+    description: A source or a package of your own
+    pattern: "[A-Za-z0-9._+-]+"
+    optional: true
+    rest: true
 steps: [update-inputs]
 explains: true
 ---

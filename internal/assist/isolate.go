@@ -1,6 +1,7 @@
 package assist
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -38,16 +39,20 @@ func isolated(args ...string) ([]string, error) {
 	return append(append(out, "--"), args...), nil
 }
 
-// onlyLock reports whether noa's own update is the only change.
-func onlyLock(files []repo.Change) bool {
-	return !slices.ContainsFunc(files, func(f repo.Change) bool { return f.Path != "flake.lock" })
+// byNOA reports whether noa's own update is the only change: newer inputs, and
+// packages in which it replaced nothing but the version and the checksums.
+func (s *Session) byNOA(files []repo.Change) bool {
+	return !slices.ContainsFunc(files, func(f repo.Change) bool {
+		own, ok := s.own[f.Path]
+		return f.Path != "flake.lock" && (!ok || f.After == nil || !bytes.Equal(own, f.After))
+	})
 }
 
 // eval evaluates part of the configuration in the copy.
 func (s *Session) eval(ctx context.Context, files []repo.Change, attr string, flags ...string) (string, error) {
 	args := append([]string{"nix", "eval", "--no-write-lock-file"}, flags...)
 	args = append(args, attr)
-	if !onlyLock(files) {
+	if !s.byNOA(files) {
 		if err := s.fetchInputs(ctx); err != nil {
 			return "", err
 		}
