@@ -8,7 +8,7 @@ child = pexpect.spawn(sys.argv[1], [sys.argv[2]], timeout=40, encoding="utf-8", 
                       env=os.environ | {"NOA_DEBUG": "1"})
 child.logfile_read = sys.stdout
 for answer in sys.argv[3:]:
-    child.expect("Apply this|Switch when|Switch now")
+    child.expect("Apply this|Switch when|Switch now|Go back")
     child.send(answer)
 child.expect(pexpect.EOF)
 child.close()

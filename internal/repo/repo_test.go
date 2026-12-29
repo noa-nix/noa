@@ -154,3 +154,48 @@ func TestRefusals(t *testing.T) {
 		}
 	})
 }
+
+func TestRevert(t *testing.T) {
+	r, c := setup(t)
+	put(t, c.Dir, "flake.nix", "{ x = 1; }\n")
+	put(t, c.Dir, "new.nix", "n\n")
+	if err := os.Remove(filepath.Join(c.Dir, "a.nix")); err != nil {
+		t.Fatal(err)
+	}
+	first, err := commit(t, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err = r.Copy(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	put(t, c.Dir, "flake.nix", "{ x = 2; }\n")
+	second, err := commit(t, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Revert([]string{first.Hash()}); err == nil || !strings.Contains(err.Error(), "flake.nix") {
+		t.Errorf("a later change to the same file must not get lost: %v", err)
+	}
+	ch, err := r.Revert([]string{second.Hash(), first.Hash()})
+	if err != nil || len(ch) != 3 {
+		t.Fatalf("%v %v", ch, err)
+	}
+	if c, err = r.Copy(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Commit(ch, "noa: undo"); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, r.Root, "diff", "--stat", "HEAD", "HEAD~3"); got != "" {
+		t.Errorf("not as before:\n%s", got)
+	}
+	if got := run(t, r.Root, "status", "--short"); got != "" {
+		t.Errorf("status %q", got)
+	}
+	run(t, r.Root, "checkout", "-q", "HEAD~3")
+	run(t, r.Root, "switch", "-qc", "other")
+	if _, err := r.Revert([]string{first.Hash()}); err == nil {
+		t.Error("the commit is on another branch")
+	}
+}

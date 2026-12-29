@@ -204,6 +204,22 @@ testers.runNixOSTest {
             assert alice("git -C config status --short") == ""
             assert "Everything is up to date" in noa("update")
 
+        with subtest("going back takes the configuration along, if wanted"):
+            updated, lock = state(), alice("cat config/flake.lock")
+            assert "Nothing was changed" in noa("rollback", "n")
+            assert state() == updated
+            out = noa("rollback", "y")
+            assert "Done. It is active" in out and "takes back in your configuration: update" in out, out
+            back = state()
+            assert back[1] == before[1] and back[0] == updated[0] + 1, (before, updated, back)
+            assert alice("cat config/flake.lock") != lock
+            assert alice("git -C config status --short") == ""
+            out = noa("rollback", "s")
+            assert "Your configuration stays as it is" in out, out
+            again = state()
+            assert again[1] == updated[1] and again[0] == back[0], (updated, back, again)
+            assert "undo update" in noa("history")
+
         with subtest("a failed activation is taken back completely"):
             before = state()
             out = noa("host.nix := bad", "y")

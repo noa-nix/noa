@@ -6,10 +6,12 @@
 package repo
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -321,6 +323,101 @@ func (c *Copy) Commit(changes []Change, message string) (*Commit, error) {
 		return nil, errors.Join(err, res.restore())
 	}
 	return res, nil
+}
+
+// Hash identifies the commit for good.
+func (c *Commit) Hash() string { return c.hash.String() }
+
+// Revert returns the changes that take back the commits, given newest first.
+// It fails if something changed in the same files since.
+func (r *Repo) Revert(hashes []string) ([]Change, error) {
+	ref, err := r.git.Head()
+	if err != nil {
+		return nil, err
+	}
+	head, err := r.git.CommitObject(ref.Hash())
+	if err != nil {
+		return nil, err
+	}
+	content := func(c *object.Commit, path string) ([]byte, error) {
+		f, err := c.File(path)
+		if errors.Is(err, object.ErrFileNotFound) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+		s, err := f.Contents()
+		return []byte(s), err
+	}
+	same := func(a, b []byte) bool { return (a == nil) == (b == nil) && bytes.Equal(a, b) }
+	now := map[string][]byte{}
+	for _, h := range hashes {
+		c, err := r.git.CommitObject(plumbing.NewHash(h))
+		if err != nil {
+			return nil, fmt.Errorf("commit %.7s is gone", h)
+		}
+		if in, err := c.IsAncestor(head); err != nil || !in {
+			return nil, fmt.Errorf("commit %.7s is not part of the current branch", h)
+		}
+		if c.NumParents() != 1 {
+			return nil, fmt.Errorf("commit %.7s has no single predecessor", h)
+		}
+		parent, err := c.Parent(0)
+		if err != nil {
+			return nil, err
+		}
+		before, err := parent.Tree()
+		if err != nil {
+			return nil, err
+		}
+		after, err := c.Tree()
+		if err != nil {
+			return nil, err
+		}
+		diff, err := before.Diff(after)
+		if err != nil {
+			return nil, err
+		}
+		paths := map[string]bool{}
+		for _, d := range diff {
+			for _, p := range []string{d.From.Name, d.To.Name} {
+				if p != "" {
+					paths[p] = true
+				}
+			}
+		}
+		for p := range paths {
+			if r.Protected(p) {
+				return nil, fmt.Errorf("%s is encrypted", p)
+			}
+			if _, ok := now[p]; !ok {
+				if now[p], err = content(head, p); err != nil {
+					return nil, err
+				}
+			}
+			then, err := content(c, p)
+			if err != nil {
+				return nil, err
+			}
+			if !same(now[p], then) {
+				return nil, fmt.Errorf("%s was changed again since", p)
+			}
+			if now[p], err = content(parent, p); err != nil {
+				return nil, err
+			}
+		}
+	}
+	var out []Change
+	for _, p := range slices.Sorted(maps.Keys(now)) {
+		before, err := content(head, p)
+		if err != nil {
+			return nil, err
+		}
+		if !same(before, now[p]) {
+			out = append(out, Change{p, before, now[p]})
+		}
+	}
+	return out, nil
 }
 
 // Undo takes the commit back, unless the user has moved on since.

@@ -188,3 +188,24 @@ func TestTrackerNamesTheInputsItLooksAt(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestGenerations(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"9", "10", "11"} {
+		if err := os.Mkdir(dir+"/s"+n, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("s"+n, dir+"/system-"+n+"-link"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.Symlink("system-10-link", dir+"/system")
+	_ = os.Symlink("s9", dir+"/system-x-link")
+	if err := os.Remove(dir + "/s11"); err != nil {
+		t.Fatal(err)
+	}
+	g, err := Generations(dir + "/system")
+	if err != nil || len(g) != 2 || g[0].Number != 9 || g[1].Number != 10 || !strings.HasSuffix(g[1].Path, "/s10") {
+		t.Errorf("%+v %v", g, err)
+	}
+}

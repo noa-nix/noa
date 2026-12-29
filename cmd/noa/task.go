@@ -18,6 +18,7 @@ import (
 	"github.com/noa-nix/noa/internal/agent"
 	"github.com/noa-nix/noa/internal/assist"
 	"github.com/noa-nix/noa/internal/nix"
+	"github.com/noa-nix/noa/internal/repo"
 	"github.com/noa-nix/noa/internal/ui"
 )
 
@@ -688,14 +689,23 @@ func (a *app) failure(p *plan, j *job) error {
 func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, system string) error {
 	p.Do(func() { p.save.Start("") })
 	title := []rune(strings.ReplaceAll(a.title, "\n", " "))
-	commit, err := a.session.Copy.Commit(c.Files, "noa: "+string(title[:min(len(title), 60)])+"\n")
+	title = title[:min(len(title), 60)]
+	var commit *repo.Commit
+	var err error
+	if len(c.Files) > 0 {
+		commit, err = a.session.Copy.Commit(c.Files, "noa: "+string(title)+"\n")
+	}
 	if err != nil {
 		p.Do(func() { p.save.End(ui.Failed, "did not work") })
 		a.Keep()
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
 	p.Do(func() {
-		p.save.End(ui.Done, commit.ID+" in your configuration, not pushed")
+		if commit != nil {
+			p.save.End(ui.Done, commit.ID+" in your configuration, not pushed")
+		} else {
+			p.save.End(ui.Done, "your configuration stays as it is")
+		}
 		p.activate.Start("activating")
 	})
 	var out bytes.Buffer
@@ -719,6 +729,9 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 	})
 	a.Keep()
 	a.Raw("")
+	if active {
+		remember(system, string(title), commit)
+	}
 	switch {
 	case err == nil:
 		a.times.learn(&a.times.Switch, p.activate.Took())
@@ -727,6 +740,10 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 		a.Error("It is active, but something did not start properly:\n" + assist.Printable(tail(out.String(), 12)))
 		a.Note("Ask noa to look into it: noa fix \"...\"")
 	default:
+		if commit == nil {
+			a.Error(assist.Printable(tail(out.String(), 12)))
+			return errors.New("activating failed, the system stays as it was")
+		}
 		if undo := commit.Undo(); undo != nil {
 			return fmt.Errorf("activating failed, and commit %s could not be taken back: %w", commit.ID, undo)
 		}
@@ -734,7 +751,7 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 		return errors.New("activating failed, the change was taken back")
 	}
 	a.restart()
-	a.Note("To go back to the previous system: sudo nixos-rebuild switch --rollback")
+	a.Note("To go back to the previous system: noa rollback")
 	return nil
 }
 

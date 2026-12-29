@@ -87,6 +87,13 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 
 	cmd, rest := command.Match(commands, args)
 	prompt := strings.Join(rest, " ")
+	var fixed *command.Command
+	if i := slices.IndexFunc(command.Fixed, func(c *command.Command) bool { return c.Name == args[0] }); i >= 0 {
+		fixed, rest = command.Fixed[i], args[1:]
+		if _, err := fixed.Fill(rest); err != nil {
+			return err
+		}
+	}
 	if cmd == nil {
 		cmd = &command.Command{Level: "normal"}
 	} else if prompt, err = cmd.Fill(rest); err != nil {
@@ -113,6 +120,13 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	a := &app{UI: u, dry: dry, session: s, title: strings.Join(args, " "), host: cfg.Host,
 		times: loadTimes(filepath.Join(cache, "noa", "times.json"))}
 	s.Notify, s.UseGH = a.notify, cfg.UseGHLogin
+	if fixed != nil {
+		number := strings.Join(rest, "")
+		if fixed.Name == "history" {
+			return a.history(ctx, number)
+		}
+		return a.rollback(ctx, number)
+	}
 	chain := &agent.Chain{Providers: providers}
 	chain.OnSwitch = func(name string, err error) { u.Note(name + " is not available: " + assist.Printable(err.Error())) }
 	chain.AllowPaid = func(name string) bool {
@@ -138,7 +152,7 @@ func yes(s string) bool {
 func usage(u *ui.UI, commands map[string]*command.Command) {
 	var b strings.Builder
 	b.WriteString("noa \"what you want, in your own words\"\n\nCommands\n")
-	for _, c := range command.Sorted(commands) {
+	for _, c := range append(command.Sorted(commands), command.Fixed...) {
 		fmt.Fprintf(&b, "  %-24s %s\n", c.Usage(), c.Description)
 	}
 	b.WriteString("\nOptions\n  --dry-run                show the result, apply nothing\n\nYour own commands go into ~/.config/noa/commands/<name>.md")

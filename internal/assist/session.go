@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/noa-nix/noa/internal/nix"
@@ -145,6 +146,33 @@ func (s *Session) installed(ctx context.Context) []string {
 		}
 	}
 	return out
+}
+
+// Compare lists the versions that differ from each system to the next.
+func (s *Session) Compare(ctx context.Context, systems ...string) ([][]nix.Change, error) {
+	parts, errs := make([][]string, len(systems)), make([]error, len(systems))
+	var direct []string
+	var wg sync.WaitGroup
+	wg.Go(func() { direct = s.installed(ctx) })
+	slots := make(chan struct{}, 6)
+	for i, p := range systems {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			var out string
+			out, errs[i] = s.Run.Run(ctx, nil, "nix-store", "-qR", p)
+			parts[i] = strings.Fields(out)
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	var out [][]nix.Change
+	for i := 1; i < len(parts); i++ {
+		out = append(out, nix.Compare(parts[i-1], parts[i], direct, false))
+	}
+	return out, nil
 }
 
 // NeedsRestart reports whether parts of the active system load only when the
