@@ -1,9 +1,13 @@
 ---
 description: Update the system
 steps: [update-inputs]
+explains: true
 ---
-The inputs were already updated; the result is attached. Run the check. If the
-new versions break the configuration, repair it with the smallest change.
-Then tell the user in a few lines what is worth knowing: important programs
-that change, anything that may need their attention, and whether a restart is
-needed (kernel or graphics driver changed).
+The inputs were already updated; the result is attached. If the new versions
+break the configuration, repair it with the smallest change. Otherwise change
+nothing.
+Then tell the user in at most four short lines what is worth knowing, such as
+what is new for them in an important program or what may need their attention.
+noa shows the versions, the size and whether a restart is needed itself, so
+leave those out. The attached list is usually enough, so look something up only
+if you have a reason to. If nothing stands out, say just that.

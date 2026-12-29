@@ -9,13 +9,15 @@
   gnused,
   writeText,
   noa,
+  part, # the scenarios are split so that they can run at the same time
 }:
 let
   python = python3.withPackages (p: [ p.pexpect ]);
 
   flake = writeText "flake.nix" ''
     {
-      outputs = _: {
+      inputs.news.url = "git+file:///home/alice/news";
+      outputs = { news, ... }: {
         nixosConfigurations.box.config.system.build.toplevel =
           let
             path = p: builtins.appendContext p {
@@ -35,6 +37,7 @@ let
           in
           derivation {
             name = systems.name;
+            stamp = news.rev;
             system = "x86_64-linux";
             builder = path "${bash}/bin/bash";
             # Same length, so the paths can be replaced in binaries too
@@ -56,7 +59,7 @@ let
   '';
 in
 testers.runNixOSTest {
-  name = "noa-activation";
+  name = "noa-${part}";
 
   nodes.machine =
     {
@@ -92,7 +95,6 @@ testers.runNixOSTest {
       virtualisation.writableStore = true;
       virtualisation.memorySize = 2048;
       environment.systemPackages = [
-        noa
         python
         pkgs.git
       ];
@@ -150,7 +152,7 @@ testers.runNixOSTest {
         return out
 
     def noa(*words):
-        return alice("cd /tmp && python3 ${./drive.py} " + shlex.join(words))
+        return alice("cd /tmp && python3 ${./drive.py} ${noa}/bin/noa " + shlex.join(words))
 
     def commits():
         return int(alice("git -C config rev-list --count HEAD"))
@@ -164,48 +166,68 @@ testers.runNixOSTest {
     alice("""
       mkdir -p config/secrets .config/git
       printf '[user]\\nname = Alice\\nemail = alice@example.invalid\\n' > .config/git/config
+      git init -q news && git -C news commit -q --allow-empty -m one
+      echo '{ outputs = _: { }; }' > news/flake.nix
+      git -C news add -A && git -C news commit -qm two
       cd config && git init -q
       cp ${flake} flake.nix && chmod u+w flake.nix
       cp /etc/systems.json . && echo base > host.nix
       printf hunter2secret > secrets/pw
       echo 'secrets/** filter=git-crypt' > .gitattributes
-      git add -A && git commit -qm start
+      git add -A && nix flake lock && git add -A && git commit -qm start
     """)
+  ''
+  + {
+    activation = ''
+        with subtest("a refused change leaves no trace"):
+            before = state()
+            assert "Nothing was changed" in noa("host.nix := good", "n")
+            assert state() == before
 
-    with subtest("a refused change leaves no trace"):
-        before = state()
-        assert "Nothing was changed" in noa("host.nix := good", "n")
-        assert state() == before
+        with subtest("an approved change is active and committed"):
+            out = noa("host.nix := good", "d", "y")
+            assert "Done. It is active" in out, out
+            machine.succeed("grep good /etc/marker")
+            assert commits() == before[0] + 1
+            assert alice("git -C config status --short") == ""
 
-    with subtest("an approved change is active and committed"):
-        out = noa("host.nix := good", "d", "y")
-        assert "Done. It is active" in out, out
-        machine.succeed("grep good /etc/marker")
-        assert commits() == before[0] + 1
-        assert alice("git -C config status --short") == ""
+        with subtest("an update is built while noa asks, then active and committed"):
+            assert "Everything is up to date" in noa("update")
+            alice("git -C news commit -q --allow-empty -m three")
+            before = state()
+            assert "Nothing was changed" in noa("update", "n")
+            assert state() == before
+            out = noa("update", "y")
+            assert "Done. It is active" in out and "box is up to date" in out, out
+            after = state()
+            assert after[0] == before[0] + 1 and after[1] != before[1], (before, after)
+            assert alice("git -C config status --short") == ""
+            assert "Everything is up to date" in noa("update")
 
-    with subtest("a failed activation is taken back completely"):
-        before = state()
-        out = noa("host.nix := bad", "y")
-        assert "the change was taken back" in out, out
-        assert state() == before, (state(), before)
-        assert alice("git -C config status --short") == ""
-        machine.succeed("grep good /etc/marker")
+        with subtest("a failed activation is taken back completely"):
+            before = state()
+            out = noa("host.nix := bad", "y")
+            assert "the change was taken back" in out, out
+            assert state() == before, (state(), before)
+            assert alice("git -C config status --short") == ""
+            machine.succeed("grep good /etc/marker")
 
-    with subtest("a service that fails does not undo the change"):
-        out = noa("host.nix := warn", "y")
-        assert "It is active, but something did not start" in out, out
-        machine.succeed("grep warn /etc/marker")
-
-    with subtest("secrets cannot leave before approval"):
-        attack = '{ outputs = _: { nixosConfigurations.box.config.system.build.toplevel.drvPath = builtins.readFile (builtins.fetchurl "http://127.0.0.1:8765/''${builtins.readFile ./secrets/pw}"); }; }'
-        noa("flake.nix := " + attack)
-        noa("host.nix := plain")
-        out = noa("host.nix := hidden", "n")
-        assert "downloads directly from: 127.0.0.1" in out, out
-        assert machine.succeed("cat /tmp/hits") == ""
-        # The attack does work once approved, so the check above means something
-        noa("host.nix := hidden", "y", "n")
-        assert machine.succeed("cat /tmp/hits") != ""
-  '';
+        with subtest("a service that fails does not undo the change"):
+            out = noa("host.nix := warn", "y")
+            assert "It is active, but something did not start" in out, out
+            machine.succeed("grep warn /etc/marker")
+    '';
+    secrets = ''
+        with subtest("secrets cannot leave before approval"):
+            attack = '{ outputs = _: { nixosConfigurations.box.config.system.build.toplevel.drvPath = builtins.readFile (builtins.fetchurl "http://127.0.0.1:8765/''${builtins.readFile ./secrets/pw}"); }; }'
+            noa("flake.nix := " + attack)
+            noa("host.nix := plain")
+            out = noa("host.nix := hidden", "n")
+            assert "downloads directly from: 127.0.0.1" in out, out
+            assert machine.succeed("cat /tmp/hits") == ""
+            # The attack does work once approved, so the check above means something
+            noa("host.nix := hidden", "y", "n")
+            assert machine.succeed("cat /tmp/hits") != ""
+    '';
+  }.${part};
 }

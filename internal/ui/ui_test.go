@@ -1,0 +1,93 @@
+package ui
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+)
+
+func sample() *Board {
+	now := time.Now()
+	return &Board{
+		Title: "Updating box",
+		Right: func(d time.Duration) string { return "about " + d.Round(time.Minute).String() },
+		Stages: []*Stage{
+			{Name: "Find updates", Text: "nixpkgs +4 days", State: Done, Expect: 10 * time.Second, took: 62 * time.Second},
+			{Name: "Download and build", Text: "3 of 6 done", State: Running, Expect: time.Minute, Fill: 0.5, start: now,
+				Subs: [][2]string{{"qemu-11.1", "downloading 0:04"}}},
+			{Name: "Switch", Text: "waits for your answer"},
+		},
+		Heading:  "What changes",
+		Rows:     []Row{{"firefox", "0.4.3", "0.4.5", ""}, {"linux", "7.3", "7.4", "loads at the next restart"}, {Name: "New file", Text: "x.nix"}, {"a", "1", "2", ""}, {"b", "1", "2", ""}},
+		Question: "Switch when the build is done?",
+		Options:  []Option{{'y', "yes, switch"}, {'n', "no"}},
+	}
+}
+
+func plain(lines []string) string { return escapes.ReplaceAllString(strings.Join(lines, "\n"), "") }
+
+func TestBoard(t *testing.T) {
+	out := plain(sample().render(100, 40, time.Now()))
+	for _, want := range []string{
+		"✓  Find updates         nixpkgs +4 days", "1:02",
+		"qemu-11.1", "firefox                 0.4.3             0.4.5",
+		"loads at the next restart", " y  yes, switch    n  no ", "·  Switch",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	bar := strings.Split(out, "\n")[1]
+	if strings.Count(bar, " ") != 1 || length(bar) != 100 {
+		t.Errorf("bar: %d %q", length(bar), bar)
+	}
+}
+
+func TestBoardFitsTheTerminal(t *testing.T) {
+	for _, height := range []int{5, 12, 16, 18} {
+		for _, width := range []int{20, 45, 80, 300} {
+			lines := sample().render(width, height, time.Now())
+			if len(lines) > height {
+				t.Errorf("%d lines in a height of %d", len(lines), height)
+			}
+			for _, l := range lines {
+				if n := length(escapes.ReplaceAllString(l, "")); n > max(width, 31) {
+					t.Errorf("width %d: %d in %q", width, n, l)
+				}
+			}
+			if out := plain(lines); !strings.Contains(out, "n  no") {
+				t.Errorf("%dx%d lost the question:\n%s", width, height, out)
+			}
+		}
+	}
+	if out := plain(sample().render(80, 16, time.Now())); !strings.Contains(out, "and 2 more") && !strings.Contains(out, "and 3 more") {
+		t.Error("the table must say that it was shortened:\n" + out)
+	}
+}
+
+func TestOnlyChangedLinesAreDrawnAgain(t *testing.T) {
+	var out bytes.Buffer
+	u := &UI{out: &out, Interactive: true, size: func() (int, int) { return 80, 24 }}
+	u.paint([]string{"one", "two"})
+	out.Reset()
+	u.paint([]string{"one", "two"})
+	if out.Len() != 0 {
+		t.Errorf("nothing changed, but %q was written", out.String())
+	}
+	u.paint([]string{"one", "2"})
+	if s := out.String(); strings.Contains(s, "one") || !strings.Contains(s, "\x1b[K2") || !strings.Contains(s, "\x1b[2A") {
+		t.Errorf("%q", s)
+	}
+}
+
+func TestWithoutATerminalThereAreNoEscapes(t *testing.T) {
+	var out bytes.Buffer
+	u := &UI{out: &out, size: func() (int, int) { return 80, 24 }}
+	u.Show(sample())
+	u.Error("bad")
+	u.Keep()
+	if s := out.String(); strings.Contains(s, "\x1b") || !strings.Contains(s, "Find updates") {
+		t.Errorf("%q", s)
+	}
+}

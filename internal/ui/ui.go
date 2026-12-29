@@ -1,140 +1,259 @@
-// Package ui is the terminal: one live status line, answers and questions.
+// Package ui is the terminal: the live screen of a task, answers and questions.
 package ui
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
-
-const (
-	bold  = "\x1b[1m"
-	dim   = "\x1b[2m"
-	blue  = "\x1b[34m"
-	green = "\x1b[32m"
-	red   = "\x1b[31m"
-	reset = "\x1b[0m"
-	clear = "\r\x1b[K"
-)
-
-var frames = []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 
 // UI writes to a terminal, or plain text if there is none.
 type UI struct {
 	Interactive bool
 	out         io.Writer
-	lines       chan string
-	mu          sync.Mutex
-	status      func() string
-	since       time.Time
+	in          int
+	size        func() (width, height int)
+
+	mu     sync.Mutex
+	board  *Board
+	drawn  []string // what is on screen of the board
+	cooked *unix.Termios
 }
 
 // New uses the standard streams.
 func New() *UI {
-	u := &UI{out: os.Stdout, lines: make(chan string)}
-	u.Interactive = term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+	u := &UI{out: os.Stdout, in: int(os.Stdin.Fd())}
+	u.size = func() (int, int) {
+		if w, h, err := term.GetSize(int(os.Stdout.Fd())); err == nil && w > 0 && h > 0 {
+			return w, h
+		}
+		return 100, 40
+	}
+	u.Interactive = term.IsTerminal(u.in) && term.IsTerminal(int(os.Stdout.Fd()))
 	if u.Interactive {
-		go u.read(os.Stdin)
-		go u.spin()
+		go func() {
+			for range time.Tick(turn / 2) {
+				u.mu.Lock()
+				u.draw()
+				u.mu.Unlock()
+			}
+		}()
 	}
 	return u
 }
 
-func (u *UI) read(r io.Reader) {
-	in := bufio.NewReader(r)
-	for {
-		s, err := in.ReadString('\n')
-		if err != nil {
-			close(u.lines)
-			return
-		}
-		u.lines <- strings.TrimSpace(s)
-	}
-}
-
-func (u *UI) spin() {
-	for i := 0; ; i++ {
-		time.Sleep(100 * time.Millisecond)
-		u.mu.Lock()
-		if u.status != nil {
-			text := u.status()
-			if d := time.Since(u.since).Round(time.Second); d >= 5*time.Second {
-				text += fmt.Sprintf("  %s", d)
-			}
-			if w, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
-				if r := []rune(text); len(r) > w-4 && w > 4 {
-					text = string(r[:w-4])
-				}
-			}
-			fmt.Fprintf(u.out, "%s%s%c%s %s", clear, blue, frames[i%len(frames)], reset, text)
-		}
-		u.mu.Unlock()
-	}
-}
-
-// Live shows a changing status line until Done.
-func (u *UI) Live(status func() string) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if !u.Interactive {
+// keys makes single keys readable and stops the terminal from showing them.
+func (u *UI) keys(on bool) {
+	if !u.Interactive || on == (u.cooked != nil) {
 		return
 	}
-	u.status, u.since = status, time.Now()
+	if !on {
+		_ = unix.IoctlSetTermios(u.in, unix.TCSETS, u.cooked)
+		u.cooked = nil
+		fmt.Fprint(u.out, "\x1b[?25h")
+		return
+	}
+	old, err := unix.IoctlGetTermios(u.in, unix.TCGETS)
+	if err != nil {
+		return
+	}
+	mode := *old
+	mode.Lflag &^= unix.ICANON | unix.ECHO
+	mode.Cc[unix.VMIN], mode.Cc[unix.VTIME] = 1, 0
+	if unix.IoctlSetTermios(u.in, unix.TCSETS, &mode) == nil {
+		u.cooked = old
+		fmt.Fprint(u.out, "\x1b[?25l")
+	}
 }
 
-// Status shows what is happening right now.
-func (u *UI) Status(text string) { u.Live(func() string { return text }) }
+// draw rewrites only the lines that changed, so nothing flickers.
+func (u *UI) draw() {
+	if u.board == nil || !u.Interactive {
+		return
+	}
+	width, height := u.size()
+	u.paint(u.board.render(width, height-1, time.Now()))
+}
 
-// Done removes the status line.
+func (u *UI) paint(lines []string) {
+	same := len(lines) == len(u.drawn)
+	for i := 0; same && i < len(lines); i++ {
+		same = lines[i] == u.drawn[i]
+	}
+	if same {
+		return
+	}
+	var b strings.Builder
+	// All at once if the terminal can, and without wrapping long lines
+	b.WriteString("\x1b[?2026h\x1b[?7l")
+	if n := len(u.drawn); n > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA\r", n)
+	}
+	for i, l := range lines {
+		if i >= len(u.drawn) || u.drawn[i] != l {
+			b.WriteString("\x1b[K" + l) // clearing afterwards would eat the last column
+		}
+		b.WriteString("\r\n")
+	}
+	b.WriteString("\x1b[J\x1b[?7h\x1b[?2026l")
+	fmt.Fprint(u.out, b.String())
+	u.drawn = lines
+}
+
+// Show puts a board on the screen and keeps it up to date.
+func (u *UI) Show(b *Board) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.paint(nil)
+	u.board = b
+	u.keys(true)
+	u.draw()
+}
+
+var escapes = regexp.MustCompile("\x1b\\[[0-9;?]*[a-zA-Z]")
+
+// Keep takes the board off, but leaves its last state in the terminal.
+func (u *UI) Keep() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.board == nil {
+		return
+	}
+	width, _ := u.size()
+	lines := u.board.render(width, 0, time.Now())
+	if u.Interactive {
+		u.paint(nil)
+		fmt.Fprintln(u.out, strings.Join(lines, "\n"))
+	} else {
+		fmt.Fprintln(u.out, escapes.ReplaceAllString(strings.Join(lines, "\n"), ""))
+	}
+	u.board = nil
+	u.keys(false)
+}
+
+// Done removes the board.
 func (u *UI) Done() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.done()
+	u.paint(nil)
+	u.board = nil
+	u.keys(false)
 }
 
-func (u *UI) done() {
-	if u.status != nil {
-		u.status = nil
-		fmt.Fprint(u.out, clear)
+// Pause hands the terminal to something else, such as sudo asking for the
+// password, and returns how to get it back.
+func (u *UI) Pause() (resume func()) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	b := u.board
+	u.paint(nil)
+	u.board = nil
+	u.keys(false)
+	return func() {
+		if b != nil {
+			u.Show(b)
+		}
 	}
 }
 
+// print writes above the board.
 func (u *UI) print(style, text string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.done()
-	if !u.Interactive || style == "" {
-		fmt.Fprintln(u.out, text)
-		return
+	u.paint(nil)
+	if u.Interactive && style != "" {
+		text = style + text + reset
 	}
-	fmt.Fprintln(u.out, style+text+reset)
+	fmt.Fprintln(u.out, text)
+	u.draw()
 }
 
-func (u *UI) Say(text string)     { u.print("", "\n"+text+"\n") }
+func (u *UI) Say(text string) {
+	width, _ := u.size()
+	u.print("", "\n"+strings.Join(wrap(text, min(width, maxW)), "\n")+"\n")
+}
+func (u *UI) Raw(text string)     { u.print("", text) }
 func (u *UI) Note(text string)    { u.print(dim, text) }
 func (u *UI) Success(text string) { u.print(green, text) }
+func (u *UI) Warn(text string)    { u.print(yellow, text) }
 func (u *UI) Error(text string)   { u.print(red, text) }
+
+// read waits for input. It never reads while nobody asks, so that programs
+// like sudo get what is typed for them.
+func (u *UI) read(ctx context.Context, buf []byte) (int, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		fds := []unix.PollFd{{Fd: int32(u.in), Events: unix.POLLIN}}
+		n, err := unix.Poll(fds, 50)
+		if n <= 0 || errors.Is(err, unix.EINTR) {
+			continue
+		}
+		n, err = unix.Read(u.in, buf)
+		if errors.Is(err, unix.EINTR) || errors.Is(err, unix.EAGAIN) {
+			continue
+		}
+		if err == nil && n == 0 {
+			err = io.EOF
+		}
+		return n, err
+	}
+}
+
+// Forget drops what was typed before a question was visible.
+func (u *UI) Forget() {
+	if u.Interactive {
+		_ = unix.IoctlSetInt(u.in, unix.TCFLSH, unix.TCIFLUSH)
+	}
+}
+
+// Key waits for a key while a board is shown. It is false if there is nobody
+// to press one.
+func (u *UI) Key(ctx context.Context) (rune, bool) {
+	if !u.Interactive {
+		return 0, false
+	}
+	buf := make([]byte, 64)
+	for {
+		if _, err := u.read(ctx, buf); err != nil {
+			return 0, false
+		}
+		if buf[0] < ' ' || buf[0] > '~' {
+			continue // arrows and the like
+		}
+		return unicode.ToLower(rune(buf[0])), true
+	}
+}
 
 // Ask returns a line, or false if there is nobody to answer.
 func (u *UI) Ask(ctx context.Context, question string) (string, bool) {
 	if !u.Interactive {
 		return "", false
 	}
-	u.mu.Lock()
-	u.done()
+	defer u.Pause()()
 	fmt.Fprintf(u.out, "%s%s%s ", bold, question, reset)
-	u.mu.Unlock()
-	select {
-	case s, ok := <-u.lines:
-		return s, ok
-	case <-ctx.Done():
-		return "", false
+	var line []byte
+	buf := make([]byte, 4096)
+	for {
+		n, err := u.read(ctx, buf)
+		if err != nil {
+			fmt.Fprintln(u.out)
+			return "", false
+		}
+		line = append(line, buf[:n]...)
+		if line[len(line)-1] == '\n' {
+			return strings.TrimSpace(string(line)), true
+		}
 	}
 }

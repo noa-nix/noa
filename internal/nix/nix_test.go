@@ -133,3 +133,19 @@ func TestExecReportsStderrAndCancels(t *testing.T) {
 		t.Errorf("cancel: %v", err)
 	}
 }
+
+func TestTrackerNamesTheInputsItLooksAt(t *testing.T) {
+	var got []string
+	tr := NewTracker()
+	tr.OnSource = func(n string) { got = append(got, n) }
+	for _, text := range []string{
+		"downloading 'https://api.github.com/repos/NixOS/nixpkgs/commits/nixos-unstable'",
+		"downloading 'https://example.org/x.tar.gz'",
+		"fetching Git repository 'https://example.org/a/b/applet.git'",
+	} {
+		tr.Line(`@nix {"action":"start","id":1,"type":101,"fields":["x"],"text":"` + text + `"}`)
+	}
+	if strings.Join(got, " ") != "nixpkgs applet" {
+		t.Error(got)
+	}
+}

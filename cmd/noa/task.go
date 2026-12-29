@@ -1,0 +1,638 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pmezard/go-difflib/difflib"
+
+	"github.com/noa-nix/noa/internal/agent"
+	"github.com/noa-nix/noa/internal/assist"
+	"github.com/noa-nix/noa/internal/nix"
+	"github.com/noa-nix/noa/internal/ui"
+)
+
+type app struct {
+	*ui.UI
+	dry     bool
+	session *assist.Session
+	talk    *assist.Talk
+	title   string // for the commit
+	host    string
+	times   *times
+	fixing  bool // the AI repairs a failed build
+
+	mu     sync.Mutex
+	doing  *ui.Stage // shows what the session reports
+	screen *ui.Board
+}
+
+func (a *app) notify(what string) {
+	a.mu.Lock()
+	stage, screen := a.doing, a.screen
+	a.mu.Unlock()
+	if stage != nil {
+		screen.Do(func() {
+			if stage.State == ui.Running {
+				stage.Text = what
+			}
+		})
+	}
+}
+
+// follow makes a stage show what the session reports.
+func (a *app) follow(b *ui.Board, s *ui.Stage) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.screen, a.doing = b, s
+}
+
+// plan is the screen of an update from start to end.
+type plan struct {
+	*ui.Board
+	find, check, explain, build, save, activate *ui.Stage
+	began                                       time.Time
+}
+
+// update moves the inputs, and builds and applies the result. It returns the
+// message for the AI if that needs its help.
+func (a *app) update(ctx context.Context, inputs []string, prompt string, explains bool) (string, error) {
+	p := &plan{began: time.Now(),
+		find:     &ui.Stage{Name: "Find updates", Expect: or(a.times.Find, 30*time.Second)},
+		check:    &ui.Stage{Name: "Plan", Expect: or(a.times.Plan, 50*time.Second)},
+		explain:  &ui.Stage{Name: "Explain"},
+		build:    &ui.Stage{Name: "Download and build", Expect: 3 * time.Minute},
+		save:     &ui.Stage{Name: "Save"},
+		activate: &ui.Stage{Name: "Switch", Expect: or(a.times.Switch, 20*time.Second)},
+	}
+	p.Board = &ui.Board{Title: "Updating " + a.host, Stages: []*ui.Stage{p.find, p.check, p.explain, p.build, p.save, p.activate}}
+	known := a.times.known()
+	p.Right = func(left time.Duration) string {
+		switch {
+		case p.activate.State == ui.Done:
+			return "took " + ui.Clock(time.Since(p.began))
+		case p.Question != "" && p.build.State == ui.Done:
+			return "ready, waiting for you"
+		case !known || p.build.State == ui.Failed || p.check.State == ui.Failed:
+			return ""
+		case left > 90*time.Second:
+			return fmt.Sprintf("about %.0f min left, judging by past runs", left.Minutes())
+		}
+		return "about a minute left, judging by past runs"
+	}
+	p.find.Start("Looking for updates")
+	a.follow(p.Board, p.find)
+	a.Show(p.Board)
+
+	moved, err := a.session.UpdateInputs(ctx, inputs)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil {
+		p.Do(func() { p.find.End(ui.Failed, "did not work") })
+		a.Keep()
+		a.Error("Fetching the updates failed: " + assist.Cause(err))
+		return prompt + "\n\n" + a.talk.Problem("Fetching the updates failed, so nothing was updated. Explain the user what is wrong and what they can do", err), nil
+	}
+	if moved == "" {
+		a.Done()
+		a.Success("Everything is up to date.")
+		return "", nil
+	}
+	p.Do(func() {
+		p.find.End(ui.Done, moved)
+		p.check.Start("Working out what to download and build")
+	})
+	a.times.learn(&a.times.Find, p.find.Took())
+	a.follow(nil, nil)
+	c, err := a.session.Check(ctx)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	facts := prompt + "\n\nUpdated inputs: " + moved + "\n"
+	if err != nil {
+		p.Do(func() { p.check.End(ui.Failed, "the new versions do not fit your configuration yet") })
+		a.Keep()
+		return facts + a.talk.Problem("After the update the configuration is not valid. "+assist.Repair, err), nil
+	}
+	p.Do(func() {
+		p.check.End(ui.Done, size(c))
+		p.build.Expect = or(a.times.Item, 2*time.Second) * time.Duration(max(1, items(c)))
+		p.Heading, p.Rows, p.Most = "What changes", rows(c), mostRows
+	})
+	a.times.learn(&a.times.Plan, p.check.Took())
+	facts += "The configuration was already checked and is valid.\n" + c.Describe(150)
+	if !explains {
+		p.Do(func() { p.Stages = p.Stages[:2] })
+		a.Keep()
+		return facts, nil
+	}
+	next, broken, err := a.review(ctx, c, p, a.comment(ctx, p, facts))
+	if broken != nil {
+		next = a.broken(broken)
+	}
+	return next, err
+}
+
+// remark is a comment of the AI that arrives when it is ready.
+type remark struct {
+	message string // to the AI
+	missing bool   // there was no answer
+	done    chan struct{}
+	stop    context.CancelFunc
+}
+
+func (r *remark) end() {
+	if r != nil {
+		r.stop()
+		<-r.done
+	}
+}
+
+// comment has the AI explain the update in the background.
+func (a *app) comment(ctx context.Context, p *plan, message string) *remark {
+	ctx, stop := context.WithCancel(ctx)
+	r := &remark{message: message, done: make(chan struct{}), stop: stop}
+	p.Do(func() { p.explain.Start("Reading what is new") })
+	a.follow(p.Board, p.explain)
+	readOnly := a.talk.ReadOnly
+	a.talk.ReadOnly, a.talk.Chain.FreeOnly = true, true
+	go func() {
+		defer close(r.done)
+		answer, _, err := a.talk.Say(ctx, message)
+		a.talk.ReadOnly, a.talk.Chain.FreeOnly = readOnly, false
+		r.missing = err != nil
+		p.Do(func() {
+			switch {
+			case err == nil:
+				p.explain.End(ui.Done, "see below")
+				p.Note = answer
+			case ctx.Err() != nil:
+				p.explain.End(ui.Waiting, "skipped")
+			default:
+				p.explain.End(ui.Waiting, "no AI service is available, so here are just the facts")
+			}
+		})
+	}()
+	return r
+}
+
+// think asks the AI and shows what it is doing meanwhile.
+func (a *app) think(ctx context.Context, name, message string) (string, *assist.Checked, error) {
+	s := &ui.Stage{Name: name}
+	s.Start("Thinking")
+	b := &ui.Board{Stages: []*ui.Stage{s}}
+	a.follow(b, s)
+	defer a.follow(nil, nil)
+	a.Show(b)
+	defer a.Done()
+	return a.talk.Say(ctx, message)
+}
+
+// converse goes back and forth until the change is applied or dropped. With
+// fixed, the steps before the prompt already did something useful without AI.
+func (a *app) converse(ctx context.Context, message string, fixed bool) error {
+	for failures := 0; ; {
+		name := "Working it out"
+		if a.fixing {
+			name = "Looking for a fix"
+		}
+		answer, checked, err := a.think(ctx, name, message)
+		if errors.Is(err, agent.ErrNoProvider) && fixed {
+			a.Note("No AI service is available, so here are just the facts.")
+			if checked, err = a.session.Check(ctx); err == nil && len(checked.Files) == 0 {
+				return errors.New("nothing was changed")
+			}
+		}
+		if err != nil {
+			return err
+		}
+		a.fixing = false
+		if answer != "" {
+			a.Say(answer)
+		}
+		if checked == nil {
+			var ok bool
+			if message, ok = a.Ask(ctx, "Anything else? (Enter to finish)"); !ok || message == "" {
+				return ctx.Err()
+			}
+			continue
+		}
+		next, broken, err := a.review(ctx, checked, nil, nil)
+		if err != nil {
+			return err
+		}
+		if broken != nil {
+			if failures++; failures > 2 {
+				return fmt.Errorf("the change could not be built: %w", broken)
+			}
+			next = a.broken(broken)
+		}
+		if next == "" {
+			return nil
+		}
+		message = next
+	}
+}
+
+func (a *app) broken(err error) string {
+	a.fixing = true
+	return a.talk.Problem("The configuration is valid, but building it failed. "+assist.Repair, err)
+}
+
+// job is a build in the background.
+type job struct {
+	tracker *nix.Tracker
+	done    chan struct{}
+	stop    context.CancelFunc
+	system  string
+	err     error
+}
+
+func start(ctx context.Context, work func(context.Context, *nix.Tracker) (string, error), after func(*job)) *job {
+	ctx, stop := context.WithCancel(ctx)
+	j := &job{tracker: nix.NewTracker(), done: make(chan struct{}), stop: stop}
+	go func() {
+		defer close(j.done)
+		j.system, j.err = work(ctx, j.tracker)
+		if ctx.Err() == nil && after != nil {
+			after(j)
+		}
+	}()
+	return j
+}
+
+func (j *job) end() {
+	j.stop()
+	<-j.done
+}
+
+// review shows a valid change and asks for approval. A plain update is already
+// built meanwhile, for anything else only the downloads start. It returns the
+// next message for the AI, or why the build failed.
+func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark) (next string, broken, err error) {
+	defer func() { r.end() }()
+	if len(c.Hosts) > 0 {
+		a.Note("Building it also downloads directly from: " + assist.Printable(strings.Join(c.Hosts, ", ")))
+	}
+	board := &ui.Board{Heading: "What changes", Rows: rows(c), Most: mostRows}
+	if p != nil {
+		board = p.Board
+	}
+	if a.dry || !a.Interactive {
+		if r != nil {
+			<-r.done
+		}
+		if p != nil {
+			p.Do(func() { p.Stages = p.Stages[:3] })
+		}
+		a.Show(board)
+		a.Keep()
+		a.Note("Checked and valid: " + size(c) + ". Nothing was applied.")
+		return "", nil, ctx.Err()
+	}
+
+	asking, failed := context.WithCancel(ctx)
+	defer failed()
+	question := "Apply this?"
+	var j *job
+	early := p != nil && c.OnlyInputs()
+	if early {
+		question = "Switch when the build is done?"
+		p.Do(func() { p.build.Start("") })
+		j = start(ctx, func(ctx context.Context, t *nix.Tracker) (string, error) { return a.session.Build(ctx, c, t) }, func(j *job) {
+			if a.built(p, c, j); j.err != nil {
+				failed()
+				return
+			}
+			p.Do(func() {
+				if p.Question != "" {
+					p.Question = "The build is done. Switch now?"
+					go tell(a.host+" is ready", "The update is built. Switch to it when it suits you.")
+				}
+			})
+		})
+		tracker, plan := j.tracker, c
+		p.Do(func() { p.Refresh = func() { progress(p.build, plan, tracker.Snapshot()) } })
+	} else {
+		// What goes wrong here shows up again in the build
+		j = start(ctx, func(ctx context.Context, t *nix.Tracker) (string, error) { return "", a.session.Prepare(ctx, c, t) }, nil)
+	}
+	defer func() { j.end() }()
+
+	board.Do(func() {
+		board.Question = question
+		board.Options = []ui.Option{{Key: 'y', Label: "yes"}, {Key: 'd', Label: "details"}, {Key: 'i', Label: "ask or change something"}, {Key: 'n', Label: "no"}}
+		if p != nil {
+			board.Options[0].Label = "yes, switch"
+			p.activate.Text = "waits for your answer"
+		}
+	})
+	a.Forget()
+	a.Show(board)
+	for answered := false; !answered; {
+		key, ok := a.Key(asking)
+		switch {
+		case ctx.Err() != nil:
+			return "", nil, ctx.Err()
+		case !ok && asking.Err() != nil: // the build failed before the answer
+			r.end()
+			return "", a.failure(p, j), nil
+		case !ok:
+			a.Done()
+			return "", nil, nil
+		case key == 'd':
+			a.details(c)
+			if c.OnlyInputs() { // the full list is above now
+				board.Do(func() { board.Rows = nil })
+			}
+		case key == 'n':
+			j.end()
+			r.end()
+			board.Do(func() {
+				board.Question = ""
+				if p != nil {
+					p.Title, p.Right, p.Note, p.Refresh = "Update cancelled", nil, "", nil
+					for _, s := range []*ui.Stage{p.build, p.activate} {
+						if s.State != ui.Done {
+							s.End(ui.Waiting, "cancelled")
+						}
+					}
+				}
+			})
+			a.Keep()
+			a.Note("\nNothing was changed.")
+			return "", nil, nil
+		case key == 'i':
+			text, ok := a.Ask(ctx, "What do you want to know or change?")
+			if !ok || text == "" {
+				continue
+			}
+			if r.end(); r != nil && r.missing { // the AI does not know about the update yet
+				text, r.missing = r.message+"\n\nThe user now says: "+text, false
+			}
+			answer, changed, err := a.think(ctx, "Working it out", text)
+			if err != nil {
+				if ctx.Err() != nil {
+					return "", nil, ctx.Err()
+				}
+				a.Error(assist.Cause(err))
+			} else {
+				a.Say(answer)
+				if changed == nil {
+					a.Note("Nothing is left to apply.")
+					return "", nil, nil
+				}
+				if changed.Drv != c.Drv {
+					j.end()
+					return a.review(ctx, changed, nil, nil)
+				}
+				c = changed
+			}
+			board.Do(func() { board.Most = 2 }) // the answer should stay in view
+			a.Show(board)
+		case key == 'y' || key == 'j':
+			answered = true
+		}
+	}
+
+	board.Do(func() { board.Question = "" })
+	if p == nil {
+		a.Keep()
+		p = &plan{Board: &ui.Board{}, build: &ui.Stage{Name: "Download and build"}, save: &ui.Stage{Name: "Save"}, activate: &ui.Stage{Name: "Switch"}}
+		p.Stages = []*ui.Stage{p.build, p.save, p.activate}
+	}
+	p.Do(func() { p.activate.Text = "starts when the build is done" })
+	if !early {
+		p.Do(func() { p.build.Start("") })
+		downloads := j
+		j = start(ctx, func(ctx context.Context, t *nix.Tracker) (string, error) {
+			select {
+			case <-downloads.done:
+			case <-ctx.Done():
+			}
+			return a.session.Build(ctx, c, t)
+		}, func(j *job) { a.built(p, c, j) })
+		p.Do(func() {
+			p.Refresh = func() { progress(p.build, c, downloads.tracker.Snapshot(), j.tracker.Snapshot()) }
+		})
+		a.Raw("")
+	}
+	a.Show(p.Board)
+	<-j.done
+	if ctx.Err() != nil {
+		return "", nil, ctx.Err()
+	}
+	if j.err != nil {
+		r.end()
+		return "", a.failure(p, j), nil
+	}
+	return "", nil, a.apply(ctx, c, p, r, j.system)
+}
+
+// built records the end of a build.
+func (a *app) built(p *plan, c *assist.Checked, j *job) {
+	p.Do(func() {
+		p.Refresh = nil
+		if j.err == nil {
+			p.build.End(ui.Done, fmt.Sprintf("%d of %d done", items(c), items(c)))
+			return
+		}
+		text := "did not work"
+		if f := j.tracker.Failures; len(f) > 0 {
+			text = nix.Name(f[0].Drv) + " could not be built"
+		}
+		p.build.End(ui.Failed, assist.Printable(text))
+		p.activate.End(ui.Waiting, "waits for a fix")
+	})
+	if n := items(c); j.err == nil && n > 0 {
+		a.times.learn(&a.times.Item, p.build.Took()/time.Duration(n))
+	}
+}
+
+// failure leaves the failed build on the screen, with the end of its log.
+func (a *app) failure(p *plan, j *job) error {
+	p.Do(func() { p.Question, p.Note = "", "" })
+	a.Keep()
+	if f := j.tracker.Failures; len(f) > 0 && len(f[0].Log) > 0 {
+		a.Raw("\nLast lines of the log")
+		for _, l := range f[0].Log[max(0, len(f[0].Log)-3):] {
+			a.Error("   " + assist.Printable(l))
+		}
+	}
+	a.Raw("")
+	go tell("One package could not be built", "noa is looking for a fix.")
+	return j.err
+}
+
+func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, system string) error {
+	p.Do(func() { p.save.Start("") })
+	title := []rune(strings.ReplaceAll(a.title, "\n", " "))
+	commit, err := a.session.Copy.Commit(c.Files, "noa: "+string(title[:min(len(title), 60)])+"\n")
+	if err != nil {
+		p.Do(func() { p.save.End(ui.Failed, "did not work") })
+		a.Keep()
+		return fmt.Errorf("nothing was changed: %w", err)
+	}
+	p.Do(func() {
+		p.save.End(ui.Done, commit.ID+" in your configuration, not pushed")
+		p.activate.Start("activating")
+	})
+	var out bytes.Buffer
+	// Stopping halfway would leave the system in between
+	active, err := assist.Activate(context.WithoutCancel(ctx), func(ctx context.Context, name string, args ...string) error {
+		return a.sudo(ctx, &out, name, args...)
+	}, system)
+	r.end()
+	p.Do(func() {
+		switch {
+		case err == nil:
+			p.activate.End(ui.Done, "running, no failed services")
+			if p.Title != "" {
+				p.Title = a.host + " is up to date"
+			}
+		case active:
+			p.activate.End(ui.Done, "running, but with a problem")
+		default:
+			p.activate.End(ui.Failed, "did not work")
+		}
+	})
+	a.Keep()
+	a.Raw("")
+	switch {
+	case err == nil:
+		a.times.learn(&a.times.Switch, p.activate.Took())
+		a.Success("Done. It is active.")
+	case active:
+		a.Error("It is active, but something did not start properly:\n" + assist.Printable(tail(out.String(), 12)))
+		a.Note("Ask noa to look into it: noa fix \"...\"")
+	default:
+		if undo := commit.Undo(); undo != nil {
+			return fmt.Errorf("activating failed, and commit %s could not be taken back: %w", commit.ID, undo)
+		}
+		a.Error(assist.Printable(tail(out.String(), 12)))
+		return errors.New("activating failed, the change was taken back")
+	}
+	if assist.NeedsRestart() {
+		a.Warn("Restart when it suits you: some of it, such as the kernel, only loads then.")
+	}
+	a.Note("To go back to the previous system: sudo nixos-rebuild switch --rollback")
+	return nil
+}
+
+// sudo runs a command as root. The screen stays unless a password is needed.
+func (a *app) sudo(ctx context.Context, out *bytes.Buffer, name string, args ...string) error {
+	run := func(args ...string) (string, error) {
+		var part bytes.Buffer
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Stdout, cmd.Stderr = &part, &part
+		cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+		err := cmd.Run()
+		return part.String(), err
+	}
+	text, err := run(append([]string{"-n"}, args...)...)
+	if err != nil && strings.HasPrefix(text, "sudo: ") && strings.Contains(text, "required") {
+		resume := a.Pause()
+		text, err = run(args...) // asks on the terminal
+		resume()
+	}
+	out.WriteString(text)
+	return err
+}
+
+func tell(title, text string) {
+	_ = exec.Command("notify-send", "-a", "noa", title, text).Run() // nice to have
+}
+
+func items(c *assist.Checked) int { return len(c.Plan.Fetch) + len(c.Plan.Build) }
+
+func size(c *assist.Checked) string {
+	build := fmt.Sprintf("%d to build", len(c.Plan.Build))
+	if len(c.Plan.Fetch) == 0 {
+		return build
+	}
+	return fmt.Sprintf("%d to download (%.0f MB), %s", len(c.Plan.Fetch), float64(c.Plan.Download)/1e6, build)
+}
+
+func progress(s *ui.Stage, c *assist.Checked, all ...nix.Progress) {
+	if s.State != ui.Running {
+		return
+	}
+	done, bytes := 0, int64(0)
+	s.Subs = nil
+	for _, p := range all {
+		done, bytes = done+p.Built+p.Fetched, bytes+p.Bytes
+		for _, x := range p.Active[:min(3, len(p.Active))] {
+			s.Subs = append(s.Subs, [2]string{x.Name, x.Verb + " " + ui.Clock(time.Since(x.Start))})
+		}
+	}
+	total := max(items(c), 1)
+	done = min(done, total)
+	s.Text = fmt.Sprintf("%d of %d done", done, total)
+	if c.Plan.Download > 0 {
+		s.Text += fmt.Sprintf(", %.0f of %.0f MB", float64(min(bytes, c.Plan.Download))/1e6, float64(c.Plan.Download)/1e6)
+	}
+	s.Fill = float64(done) / float64(total)
+}
+
+const mostRows = 10 // the details show all
+
+// rows lists the changed files and versions, the ones worth noticing first.
+func rows(c *assist.Checked) []ui.Row {
+	var out, later []ui.Row
+	for _, f := range c.Files {
+		what := "Changed file"
+		switch {
+		case f.Path == "flake.lock":
+			continue
+		case f.Before == nil:
+			what = "New file"
+		case f.After == nil:
+			what = "Removed file"
+		}
+		out = append(out, ui.Row{Name: what, Text: assist.Printable(f.Path)})
+	}
+	for _, u := range c.Updates {
+		row := ui.Row{Name: u.Name, From: u.From, To: u.To}
+		if restarts(u.Name) {
+			row.Text = "loads at the next restart"
+			out = append(out, row)
+			continue
+		}
+		later = append(later, row)
+	}
+	return append(out, later...)
+}
+
+func restarts(name string) bool {
+	return slices.Contains([]string{"linux", "linux-firmware", "microcode-intel", "microcode-amd", "nvidia-x11"}, name)
+}
+
+func tail(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.Join(lines[max(0, len(lines)-n):], "\n")
+}
+
+func (a *app) details(c *assist.Checked) {
+	for _, f := range c.Files {
+		if f.Path == "flake.lock" {
+			a.Note(c.Describe(1000))
+			continue
+		}
+		text, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
+			A: difflib.SplitLines(string(f.Before)), B: difflib.SplitLines(string(f.After)),
+			FromFile: f.Path, ToFile: f.Path, Context: 3,
+		})
+		if err != nil {
+			text = f.Path + ": " + err.Error()
+		}
+		a.Raw(assist.Printable(text))
+	}
+}

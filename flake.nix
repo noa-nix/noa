@@ -15,10 +15,15 @@
       packages = each (system: {
         default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
       });
-      checks = each (system: {
-        activation = nixpkgs.legacyPackages.${system}.callPackage ./nix/test.nix {
-          noa = self.packages.${system}.default;
-        };
-      });
+      checks = each (
+        system:
+        nixpkgs.lib.genAttrs [ "activation" "secrets" ] (
+          part:
+          nixpkgs.legacyPackages.${system}.callPackage ./nix/test.nix {
+            inherit part;
+            noa = self.packages.${system}.default;
+          }
+        )
+      );
     };
 }

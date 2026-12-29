@@ -108,9 +108,48 @@ func (s *Session) Check(ctx context.Context) (*Checked, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.Updates = nix.Compare(strings.Fields(running), append(c.Plan.Build, c.Plan.Fetch...), nil, true)
+	c.Updates = nix.Compare(strings.Fields(running), append(c.Plan.Build, c.Plan.Fetch...), s.installed(ctx), true)
 	s.checked = c
 	return c, nil
+}
+
+// installed returns what the user has on their PATH, as opposed to what only
+// other programs need. It decides the order of a list, so errors do not matter.
+func (s *Session) installed(ctx context.Context) []string {
+	var out []string
+	for _, p := range []string{"/run/current-system/sw", "/etc/profiles/per-user/" + os.Getenv("USER")} {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			refs, _ := s.Run.Run(ctx, nil, "nix-store", "-q", "--references", real)
+			out = append(out, strings.Fields(refs)...)
+		}
+	}
+	return out
+}
+
+// OnlyInputs reports whether newer inputs are the only change. noa made it
+// itself, so it can be built before the user approves the result.
+func (c *Checked) OnlyInputs() bool { return onlyLock(c.Files) }
+
+// NeedsRestart reports whether parts of the active system load only when the
+// computer starts.
+func NeedsRestart() bool {
+	for _, part := range []string{"kernel", "kernel-modules", "firmware"} {
+		booted, err1 := filepath.EvalSymlinks("/run/booted-system/" + part)
+		current, err2 := filepath.EvalSymlinks("/run/current-system/" + part)
+		if err1 == nil && err2 == nil && booted != current {
+			return true
+		}
+	}
+	return false
+}
+
+// logged runs a Nix command that reports its progress to t.
+func (s *Session) logged(ctx context.Context, t *nix.Tracker, args ...string) (string, error) {
+	out, err := s.Run.Run(ctx, t.Line, "nix", append(args, "--log-format", "internal-json", "-v")...)
+	if err != nil && ctx.Err() == nil && len(t.Messages) > 0 {
+		err = errors.New(strings.Join(t.Messages, "\n"))
+	}
+	return strings.TrimSpace(out), err
 }
 
 // UpdateInputs updates flake.lock in the copy and describes what moved.
@@ -121,8 +160,10 @@ func (s *Session) UpdateInputs(ctx context.Context, inputs []string) (string, er
 	if err != nil {
 		return "", err
 	}
+	t := nix.NewTracker()
+	t.OnSource = func(name string) { s.Notify("Looking at " + name) }
 	args := append([]string{"flake", "update", "--flake", "path:" + s.Copy.Dir}, inputs...)
-	if _, err := s.Run.Run(ctx, nil, "nix", args...); err != nil {
+	if _, err := s.logged(ctx, t, args...); err != nil {
 		return "", err
 	}
 	after, err := os.ReadFile(lock)
@@ -145,15 +186,7 @@ func (s *Session) UpdateInputs(ctx context.Context, inputs []string) (string, er
 
 // Build builds the checked system and returns its store path.
 func (s *Session) Build(ctx context.Context, c *Checked, t *nix.Tracker) (string, error) {
-	out, err := s.Run.Run(ctx, t.Line, "nix", "build", "--no-link", "--print-out-paths",
-		"--log-format", "internal-json", "-v", c.Drv+"^out")
-	if err != nil {
-		if ctx.Err() == nil && len(t.Messages) > 0 {
-			err = errors.New(strings.Join(t.Messages, "\n"))
-		}
-		return "", err
-	}
-	return strings.TrimSpace(out), nil
+	return s.logged(ctx, t, "build", "--no-link", "--print-out-paths", c.Drv+"^out")
 }
 
 // Activate switches to a built system. If that fails before the system became

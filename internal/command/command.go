@@ -39,6 +39,7 @@ type Command struct {
 	Description string   `yaml:"description"`
 	Args        []Arg    `yaml:"args"`
 	Steps       []string `yaml:"steps"`     // run before the prompt, without AI
+	Explains    bool     `yaml:"explains"`  // the AI only comments on what the steps did, so noa does not wait for it
 	ReadOnly    bool     `yaml:"read-only"` // the AI may look but not change
 	Level       string   `yaml:"level"`     // fast, normal or thorough
 	Prompt      string   `yaml:"-"`
@@ -87,6 +88,9 @@ func parse(name, source string, data []byte) (*Command, error) {
 	}
 	if c.ReadOnly && len(c.Steps) > 0 {
 		return fail("a read-only command cannot have steps")
+	}
+	if c.Explains && len(c.Steps) == 0 {
+		return fail("explains needs steps that can be explained")
 	}
 	known := map[string]bool{}
 	for i := range c.Args {

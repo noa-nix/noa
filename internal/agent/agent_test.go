@@ -144,3 +144,21 @@ func TestToolServerNeedsToken(t *testing.T) {
 		t.Error(resp.Status)
 	}
 }
+
+func TestFreeOnlyKeepsPaidProvidersForLater(t *testing.T) {
+	asked := 0
+	c := &Chain{Providers: []Provider{paid{}}, FreeOnly: true, AllowPaid: func(string) bool { asked++; return true }}
+	if _, err := c.Answer(t.Context(), Request{}); err != ErrNoProvider || asked != 0 {
+		t.Error(err, asked)
+	}
+	c.FreeOnly = false
+	if out, err := c.Answer(t.Context(), Request{}); out != "paid" || asked != 1 {
+		t.Error(out, err, asked)
+	}
+}
+
+type paid struct{}
+
+func (paid) Name() string                                    { return "paid" }
+func (paid) Paid() bool                                      { return true }
+func (paid) Answer(context.Context, Request) (string, error) { return "paid", nil }

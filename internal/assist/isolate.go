@@ -73,16 +73,11 @@ func (s *Session) fetchInputs(ctx context.Context) error {
 	return err
 }
 
-// Prepare does before approval what is safe to do: everything for a plain
-// update, otherwise only downloads from the configured binary caches.
+// Prepare does what is safe before the approval of a change that the AI wrote:
+// only downloads from the configured binary caches.
 func (s *Session) Prepare(ctx context.Context, c *Checked, t *nix.Tracker) error {
-	if onlyLock(c.Files) {
-		_, err := s.Build(ctx, c, t)
-		return err
-	}
 	for paths := range slices.Chunk(c.Plan.Fetch, 500) {
-		args := append([]string{"build", "--no-link", "--log-format", "internal-json", "-v"}, paths...)
-		if _, err := s.Run.Run(ctx, t.Line, "nix", args...); err != nil {
+		if _, err := s.logged(ctx, t, append([]string{"build", "--no-link"}, paths...)...); err != nil {
 			return err
 		}
 	}

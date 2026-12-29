@@ -57,6 +57,7 @@ type Tracker struct {
 	Messages []string // errors, without colours
 	Other    []string // anything that is not a log event
 	Failures []Failure
+	OnSource func(name string) // called for each input that Nix looks up
 }
 
 type act struct {
@@ -73,6 +74,7 @@ type event struct {
 	Type   int               `json:"type"`
 	Level  int               `json:"level"`
 	Msg    string            `json:"msg"`
+	Text   string            `json:"text"`
 	Fields []json.RawMessage `json:"fields"`
 }
 
@@ -83,6 +85,7 @@ func NewTracker() *Tracker {
 
 var (
 	ansi        = regexp.MustCompile("\x1b\\[[0-9;]*m")
+	source      = regexp.MustCompile(`(?:api\.github\.com/repos/[^/']+/|^fetching Git repository '.*/)([^/']+?)(?:\.git)?(?:/commits/.*)?'$`)
 	cannotBuild = regexp.MustCompile(`Cannot build '([^']+\.drv)'`)
 	mismatchDrv = regexp.MustCompile(`hash mismatch in fixed-output derivation '([^']+)'`)
 	mismatch    = regexp.MustCompile(`specified:\s+(\S+)\s+got:\s+(\S+)`)
@@ -121,6 +124,9 @@ func (t *Tracker) Line(line string) {
 }
 
 func (t *Tracker) start(e event) {
+	if m := source.FindStringSubmatch(e.Text); m != nil && t.OnSource != nil {
+		t.OnSource(m[1])
+	}
 	a := &act{kind: e.Type, start: t.now()}
 	switch e.Type {
 	case actCopyPath:

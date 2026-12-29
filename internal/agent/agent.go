@@ -77,6 +77,9 @@ type Chain struct {
 	AllowPaid func(name string) bool
 	// OnSwitch reports why a provider was given up.
 	OnSwitch func(name string, err error)
+	// FreeOnly passes over providers that would have to be asked for, because
+	// the answer is not worth a question. They stay available for later.
+	FreeOnly bool
 	skip     map[string]bool
 	allowed  map[string]bool
 }
@@ -95,6 +98,9 @@ func (c *Chain) Answer(ctx context.Context, r Request) (string, error) {
 			continue
 		}
 		if p.Paid() && !c.allowed[name] {
+			if c.FreeOnly {
+				continue
+			}
 			if c.AllowPaid == nil || !c.AllowPaid(name) {
 				c.skip[name] = true
 				continue
