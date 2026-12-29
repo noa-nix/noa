@@ -138,7 +138,7 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	}
 	a := &app{UI: u, dry: dry, session: s, title: strings.Join(args, " "), host: cfg.Host,
 		times: loadTimes(filepath.Join(cache, "noa", "times.json"))}
-	s.Notify, s.UseGH = a.notify, cfg.UseGHLogin
+	s.Notify, s.UseGH, s.Inputs = a.notify, cfg.UseGHLogin, cfg.Inputs
 	if fixed != nil && place.Kind != repo.NoFlake {
 		number := strings.Join(rest, "")
 		if fixed.Name == "history" {

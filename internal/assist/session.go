@@ -26,6 +26,7 @@ type Session struct {
 	Host   string
 	Run    nix.Runner
 	UseGH  bool              // the user allowed to use the login of gh
+	Inputs []string          // the only flake inputs to touch; all if empty
 	Cache  string            // directory for the lists of programs and settings
 	Notify func(what string) // what is happening, in plain words
 	Tags   func(ctx context.Context, address string) ([]string, error)

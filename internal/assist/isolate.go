@@ -73,9 +73,25 @@ func (s *Session) fetchInputs(ctx context.Context) error {
 	if s.fetched {
 		return nil
 	}
-	_, err := s.Run.Run(ctx, nil, "nix", "flake", "archive", "--json", "--no-write-lock-file", s.Repo.Flake(s.base))
+	args := []string{"flake", "archive", "--json", "--no-write-lock-file", s.Repo.Flake(s.base)}
+	if len(s.Inputs) > 0 { // the others may be out of reach for this computer
+		args = []string{"eval", "--json", "--impure", "--expr", fetchExpr(s.Repo.Flake(s.base), s.Inputs)}
+	}
+	_, err := s.Run.Run(ctx, nil, "nix", args...)
 	s.fetched = err == nil
 	return err
+}
+
+// fetchExpr is a Nix expression that fetches the named inputs, with their own.
+func fetchExpr(flake string, inputs []string) string {
+	var names strings.Builder
+	for _, n := range inputs {
+		fmt.Fprintf(&names, " %q", n)
+	}
+	return fmt.Sprintf(`let
+  all = i: [ "${i.outPath}" ] ++ builtins.concatMap all (builtins.attrValues (i.inputs or { }));
+  inputs = (builtins.getFlake %q).inputs;
+in builtins.concatMap (n: all inputs.${n}) [%s ]`, flake, names.String())
 }
 
 // Prepare does what is safe before the approval of a change that the AI wrote:

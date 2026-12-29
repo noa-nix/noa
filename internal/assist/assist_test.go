@@ -436,3 +436,32 @@ func TestTheListOfSettingsIsMadeOnce(t *testing.T) {
 		t.Errorf("%d builds after an update", builds)
 	}
 }
+
+// Some inputs may only be reachable from another computer with the same flake.
+func TestOnlyTheChosenInputsAreFetched(t *testing.T) {
+	if _, err := exec.LookPath("nix"); err != nil {
+		t.Skip("needs Nix")
+	}
+	dir := t.TempDir()
+	put := func(name, text string) {
+		p := filepath.Join(dir, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("deep/flake.nix", `{ outputs = _: { }; }`)
+	put("good/flake.nix", `{ inputs.deep.url = "path:`+dir+`/deep"; outputs = _: { }; }`)
+	put("gone/flake.nix", `{ outputs = _: { }; }`)
+	put("main/flake.nix", `{ inputs.good.url = "path:`+dir+`/good"; inputs.gone.url = "path:`+dir+`/gone"; outputs = _: { }; }`)
+	flake := "path:" + dir + "/main"
+	if _, err := (nix.Exec{}).Run(t.Context(), nil, "nix", "flake", "lock", flake); err != nil {
+		t.Skip("Nix does not work here: ", err)
+	}
+	put("gone/flake.nix", `{ outputs = _: { changed = true; }; }`) // no longer what the lock says
+	eval := func(inputs ...string) (string, error) {
+		return nix.Exec{}.Run(t.Context(), nil, "nix", "eval", "--json", "--impure", "--expr", fetchExpr(flake, inputs))
+	}
+	if out, err := eval("good"); err != nil || strings.Count(out, "/nix/store/") != 2 {
+		t.Errorf("%s %v", out, err)
+	}
+}

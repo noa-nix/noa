@@ -11,7 +11,7 @@ noa reads `/etc/noa/config.yaml` for all users, then `~/.config/noa/config.yaml`
 ```yaml
 repo: /etc/nixos          # your configuration
 host: <host-name>         # default: the name of the computer
-inputs: [nixpkgs]         # what "noa update" may touch; default: all inputs
+inputs: [nixpkgs]         # what noa may fetch and update; default: all inputs
 use-gh-login: false       # see below
 
 # The AI services in the order in which they are tried
