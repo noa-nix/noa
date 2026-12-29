@@ -9,6 +9,33 @@ noa is an independent community project. It is not affiliated with the NixOS Fou
 !!! warning
     noa is under development. It works on a flake-based configuration in a Git repository, and commits to it.
 
+## Installation
+
+You can try noa without installing it. With `--dry-run` it changes nothing:
+
+```bash
+nix run github:noa-nix/noa -- --dry-run "which programs do I have for editing photos?"
+```
+
+To install it, add it to the `flake.nix` of your configuration:
+
+```nix
+{
+  inputs.noa.url = "github:noa-nix/noa";
+
+  outputs = { nixpkgs, noa, ... }: {
+    nixosConfigurations.<host-name> = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        { environment.systemPackages = [ noa.packages.x86_64-linux.default ]; }
+      ];
+    };
+  };
+}
+```
+
+noa expects your configuration in `/etc/nixos`, unless you [set another place](#configuration). For requests in plain language it needs an AI service, by default an installed and signed-in Claude Code.
+
 ## Usage
 
 Run `noa` without arguments to see how your computer is doing and to type a request. You can also give the request directly:
