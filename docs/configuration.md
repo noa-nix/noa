@@ -13,6 +13,7 @@ repo: /etc/nixos          # your configuration
 host: <host-name>         # default: the name of the computer
 inputs: [nixpkgs]         # what noa may fetch and update; default: all inputs
 use-gh-login: false       # see below
+push: false               # see below
 
 # The AI services in the order in which they are tried
 providers:
@@ -30,6 +31,7 @@ providers:
 |---------|-------------|
 | `providers` | If one service is down or its limit is reached, the next one continues. noa asks before it uses a service with a key, because that may cost money. Set `paid: false` if it does not. Without this setting noa uses only Claude Code |
 | `use-gh-login` | Lets the search for updates use the GitHub login of the `gh` program, because GitHub allows only 60 requests per hour without one. Off by default, and only you can turn it on for yourself, not `/etc/noa` |
+| `push` | Runs `git push` when a change is saved and the new system is active. This also pushes your own earlier commits on that branch. If it does not work, the change stays active and noa tells you. Off by default, and only you can turn it on for yourself, not `/etc/noa` |
 
 Without any AI service, `update`, `history` and `rollback` still work.
 

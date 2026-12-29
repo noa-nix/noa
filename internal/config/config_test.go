@@ -33,24 +33,29 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-func TestOnlyTheUserCanAllowTheGHLogin(t *testing.T) {
-	system, user := t.TempDir(), t.TempDir()
+func TestOnlyTheUserCanAllow(t *testing.T) {
 	defer func(d string) { systemDir = d }(systemDir)
-	systemDir = system
-	if c, err := Load([]string{system, user}); err != nil || c.UseGHLogin {
-		t.Fatalf("it must be off by default: %+v %v", c, err)
-	}
-	allow := func(dir string) {
-		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("use-gh-login: true\n"), 0o600); err != nil {
-			t.Fatal(err)
+	for name, on := range map[string]func(*Config) bool{
+		"use-gh-login": func(c *Config) bool { return c.UseGHLogin },
+		"push":         func(c *Config) bool { return c.Push },
+	} {
+		system, user := t.TempDir(), t.TempDir()
+		systemDir = system
+		if c, err := Load([]string{system, user}); err != nil || on(c) {
+			t.Fatalf("%s must be off by default: %+v %v", name, c, err)
 		}
-	}
-	allow(user)
-	if c, err := Load([]string{system, user}); err != nil || !c.UseGHLogin {
-		t.Errorf("%+v %v", c, err)
-	}
-	allow(system)
-	if _, err := Load([]string{system, user}); err == nil {
-		t.Error("nobody can allow it for somebody else")
+		allow := func(dir string) {
+			if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(name+": true\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		allow(user)
+		if c, err := Load([]string{system, user}); err != nil || !on(c) {
+			t.Errorf("%s: %+v %v", name, c, err)
+		}
+		allow(system)
+		if _, err := Load([]string{system, user}); err == nil {
+			t.Error("nobody can allow it for somebody else: " + name)
+		}
 	}
 }

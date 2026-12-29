@@ -28,6 +28,7 @@ import (
 type app struct {
 	*ui.UI
 	dry     bool
+	push    bool
 	session *assist.Session
 	talk    *assist.Talk
 	title   string // for the commit
@@ -735,9 +736,15 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 		a.Keep()
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
+	push := &ui.Stage{Name: "Push", Text: "when the new system is active"}
 	p.Do(func() {
 		if commit != nil {
-			p.save.End(ui.Done, commit.ID+", not pushed")
+			text := commit.ID + ", not pushed"
+			if a.push {
+				text = commit.ID
+				p.Stages = append(p.Stages, push)
+			}
+			p.save.End(ui.Done, text)
 		} else {
 			p.save.End(ui.Done, "your configuration stays as it is")
 		}
@@ -760,8 +767,13 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 			p.activate.End(ui.Done, "running, but with a problem")
 		default:
 			p.activate.End(ui.Failed, "did not work")
+			push.End(ui.Waiting, "nothing to push")
 		}
 	})
+	var unpushed error
+	if active && commit != nil && a.push {
+		unpushed = a.pushTo(ctx, p, push)
+	}
 	a.Keep()
 	a.Raw("")
 	if active {
@@ -785,9 +797,37 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 		a.Error(assist.Printable(tail(out.String(), 12)))
 		return errors.New("activating failed, the change was taken back")
 	}
+	if unpushed != nil {
+		root := a.session.Repo.Root
+		a.Warn("Your change is saved, but only on this computer, because pushing it did not work:\n" +
+			assist.Printable(tail(unpushed.Error(), 6)) + "\nTo push it yourself: git -C " + root + " push")
+	}
 	a.restart()
 	a.Note("To go back to the previous system: noa rollback")
 	return nil
+}
+
+// pushTo runs git push, which knows the keys and the settings of the user.
+func (a *app) pushTo(ctx context.Context, p *plan, s *ui.Stage) error {
+	p.Do(func() { s.Start("") })
+	// Long enough to approve the use of a key
+	ctx, stop := context.WithTimeout(ctx, 2*time.Minute)
+	defer stop()
+	_, err := nix.Exec{}.Run(ctx, nil, "git", "-C", a.session.Repo.Root, "push")
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		err = errors.New("there was no answer for two minutes")
+	case errors.Is(err, context.Canceled):
+		err = errors.New("you stopped it")
+	}
+	p.Do(func() {
+		if err != nil {
+			s.End(ui.Failed, "did not work")
+			return
+		}
+		s.End(ui.Done, "done")
+	})
+	return err
 }
 
 // restart tells if the active system is not completely running yet.

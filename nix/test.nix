@@ -233,6 +233,32 @@ testers.runNixOSTest {
             out = noa("host.nix := warn", "y")
             assert "It is active, but something did not start" in out, out
             machine.succeed("grep warn /etc/marker")
+
+        def pushed():
+            return alice("git -C remote rev-parse HEAD") == alice("git -C config rev-parse HEAD")
+
+        with subtest("noa only pushes if the user turned that on"):
+            alice("git init -q --bare remote && cd config && git remote add origin ~/remote && git push -qu origin HEAD")
+            assert pushed()
+            out = noa("host.nix := good", "y")
+            assert "Done. It is active" in out and "not pushed" in out, out
+            assert not pushed()
+            alice("mkdir -p .config/noa && echo 'push: true' > .config/noa/config.yaml")
+            out = noa("host.nix := warn", "y")
+            assert "It is active, but something did not start" in out and "not pushed" not in out, out
+            assert pushed()
+
+        with subtest("a change that was taken back is not pushed"):
+            before = alice("git -C remote rev-parse HEAD")
+            out = noa("host.nix := bad", "y")
+            assert "the change was taken back" in out and "nothing to push" in out, out
+            assert alice("git -C remote rev-parse HEAD") == before and pushed()
+
+        with subtest("the change stays active if it cannot be pushed"):
+            alice("mv remote gone")
+            out = noa("host.nix := good", "y")
+            assert "Done. It is active" in out and "only on this computer" in out, out
+            machine.succeed("grep good /etc/marker")
     '';
     # A usual NixOS: sudo asks, and the configuration may belong to root
     password = ''

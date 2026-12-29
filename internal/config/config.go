@@ -37,6 +37,9 @@ type Config struct {
 	// uses the login of another program unless its owner turned that on.
 	UseGHLogin bool `yaml:"use-gh-login"`
 
+	// Pushes the commits once the new system is active.
+	Push bool `yaml:"push"`
+
 	Instructions string   `yaml:"-"`
 	CommandDirs  []string `yaml:"-"`
 }
@@ -73,8 +76,10 @@ func Load(dirs []string) (*Config, error) {
 		if err := dec.Decode(c); err != nil && !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("%s: %w", file, err)
 		}
-		if d == systemDir && c.UseGHLogin {
-			return nil, fmt.Errorf("%s: use-gh-login is up to each user, so it only works in ~/.config/noa/config.yaml", file)
+		for name, on := range map[string]bool{"use-gh-login": c.UseGHLogin, "push": c.Push} {
+			if on && d == systemDir {
+				return nil, fmt.Errorf("%s: %s is up to each user, so it only works in ~/.config/noa/config.yaml", file, name)
+			}
 		}
 		text, err := os.ReadFile(filepath.Join(d, "instructions.md"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {

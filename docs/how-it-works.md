@@ -11,7 +11,7 @@ An AI makes mistakes. noa is therefore built so that a mistake costs you a "no" 
 3. You see what changes and decide. Updates that involve no AI are already being built meanwhile.
 4. noa commits its own changes locally and activates the system. If activating fails, it takes both back.
 
-noa never pushes, and it neither shows encrypted files (Git filters such as git-crypt) to an AI nor changes them.
+noa only pushes if you [turn that on](./configuration.md#settings), and the AI cannot do it. noa neither shows encrypted files (Git filters such as git-crypt) to an AI nor changes them.
 
 ## Root Rights
 

@@ -136,7 +136,7 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	if err != nil {
 		return err
 	}
-	a := &app{UI: u, dry: dry, session: s, title: strings.Join(args, " "), host: cfg.Host,
+	a := &app{UI: u, dry: dry, push: cfg.Push, session: s, title: strings.Join(args, " "), host: cfg.Host,
 		times: loadTimes(filepath.Join(cache, "noa", "times.json"))}
 	s.Notify, s.UseGH, s.Inputs = a.notify, cfg.UseGHLogin, cfg.Inputs
 	if fixed != nil && place.Kind != repo.NoFlake {
