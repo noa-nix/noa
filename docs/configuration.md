@@ -1,0 +1,53 @@
+# Configuration
+
+## Overview
+
+noa works without any settings if your configuration is in `/etc/nixos` and Claude Code is signed in. Everything else is set in one file.
+
+## Settings
+
+noa reads `/etc/noa/config.yaml` for all users, then `~/.config/noa/config.yaml`, which takes precedence:
+
+```yaml
+repo: /etc/nixos          # your configuration
+host: <host-name>         # default: the name of the computer
+inputs: [nixpkgs]         # what "noa update" may touch; default: all inputs
+use-gh-login: false       # see below
+
+# The AI services in the order in which they are tried
+providers:
+  - kind: claude          # the installed Claude Code with your subscription
+  - kind: codex           # the installed Codex with your ChatGPT subscription
+  - kind: chat            # any service with an OpenAI-compatible interface
+    name: <service-name>
+    url: https://<service>/v1
+    key-file: /home/<user>/.config/noa/<service>.key
+    models:
+      normal: <model>
+```
+
+| Setting | Description |
+|---------|-------------|
+| `providers` | If one service is down or its limit is reached, the next one continues. noa asks before it uses a service with a key, because that may cost money. Set `paid: false` if it does not. Without this setting noa uses only Claude Code |
+| `use-gh-login` | Lets the search for updates use the GitHub login of the `gh` program, because GitHub allows only 60 requests per hour without one. Off by default, and only you can turn it on for yourself, not `/etc/noa` |
+
+Without any AI service, `update`, `history` and `rollback` still work.
+
+Put instructions that apply to every request, such as "answer in German", into `~/.config/noa/instructions.md`.
+
+## AI Services
+
+| Kind | Needs | Costs |
+|------|-------|-------|
+| `claude` | Claude Code, installed and signed in | Your Claude subscription |
+| `codex` | Codex, installed with Nix and signed in with ChatGPT | Your ChatGPT subscription |
+| `chat` | The address of a service with an OpenAI-compatible interface, and usually a key | Depends on the service; free for a model on your own computer |
+
+noa uses the login of another program only if you allow it. Codex is therefore used only once you list it.
+
+!!! warning
+    What the AI reads of your configuration goes to the service you chose. Encrypted files are left out.
+
+## See Also
+
+- [How it works](./how-it-works.md)
