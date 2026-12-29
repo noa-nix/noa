@@ -78,11 +78,18 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 		return nil
 	}
 	if len(args) == 0 {
-		line, ok := u.Ask(ctx, "What can I do for you?")
-		if !ok || line == "" {
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			return err
+		}
+		line, ok := overview(ctx, u, cfg, commands, filepath.Join(cache, "noa"))
+		if !ok {
 			return ctx.Err()
 		}
-		args = []string{line}
+		if args = split(line, commands); args[0] == "help" {
+			usage(u, commands)
+			return nil
+		}
 	}
 
 	cmd, rest := command.Match(commands, args)

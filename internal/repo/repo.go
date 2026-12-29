@@ -55,6 +55,98 @@ func (r *Repo) Protected(path string) bool {
 	return ok && m["filter"] != nil && !m["filter"].IsUnset() && !m["filter"].IsUnspecified()
 }
 
+// Head is the current commit.
+func (r *Repo) Head() (string, error) {
+	h, err := r.git.Head()
+	if err != nil {
+		return "", err
+	}
+	return h.Hash().String(), nil
+}
+
+// State lists the files with changes that are not committed, and counts the
+// commits that the remote branch does not have. It cannot tell whether an
+// encrypted file on disk was changed.
+func (r *Repo) State() (changed []string, ahead int, err error) {
+	ref, err := r.git.Head()
+	if err != nil {
+		return nil, 0, err
+	}
+	head, err := r.git.CommitObject(ref.Hash())
+	if err != nil {
+		return nil, 0, err
+	}
+	files, err := head.Files()
+	if err != nil {
+		return nil, 0, err
+	}
+	committed := map[string]plumbing.Hash{}
+	if err := files.ForEach(func(f *object.File) error { committed[f.Name] = f.Hash; return nil }); err != nil {
+		return nil, 0, err
+	}
+	idx, err := r.git.Storer.Index()
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, e := range idx.Entries {
+		if e.Mode == filemode.Submodule {
+			continue
+		}
+		same := committed[e.Name] == e.Hash
+		delete(committed, e.Name)
+		if same && !r.Protected(e.Name) {
+			p := filepath.Join(r.Root, e.Name)
+			var data []byte
+			if e.Mode == filemode.Symlink {
+				var target string
+				target, err = os.Readlink(p)
+				data = []byte(target)
+			} else {
+				data, err = os.ReadFile(p)
+			}
+			same = err == nil && plumbing.ComputeHash(plumbing.BlobObject, data) == e.Hash
+		}
+		if !same {
+			changed = append(changed, e.Name)
+		}
+	}
+	for f := range committed {
+		changed = append(changed, f) // deleted
+	}
+
+	cfg, err := r.git.Config()
+	if err != nil {
+		return nil, 0, err
+	}
+	branch := cfg.Branches[ref.Name().Short()]
+	if branch == nil || branch.Remote == "" {
+		return changed, 0, nil
+	}
+	there, err := r.git.Reference(plumbing.NewRemoteReferenceName(branch.Remote, branch.Merge.Short()), true)
+	if err != nil {
+		return changed, 0, nil // never pushed or fetched
+	}
+	pushed := map[plumbing.Hash]bool{}
+	log, err := r.git.Log(&git.LogOptions{From: there.Hash()})
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := log.ForEach(func(c *object.Commit) error { pushed[c.Hash] = true; return nil }); err != nil {
+		return nil, 0, err
+	}
+	log, err = r.git.Log(&git.LogOptions{From: ref.Hash()})
+	if err != nil {
+		return nil, 0, err
+	}
+	err = log.ForEach(func(c *object.Commit) error {
+		if !pushed[c.Hash] {
+			ahead++
+		}
+		return nil
+	})
+	return changed, ahead, err
+}
+
 // Files lists the tracked files, relative to the root.
 func (r *Repo) Files() ([]string, error) {
 	idx, err := r.git.Storer.Index()

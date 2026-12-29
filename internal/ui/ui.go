@@ -2,6 +2,7 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -28,11 +30,12 @@ type UI struct {
 	board  *Board
 	drawn  []string // what is on screen of the board
 	cooked *unix.Termios
+	press  chan rune // keys that come from elsewhere, such as a notification
 }
 
 // New uses the standard streams.
 func New() *UI {
-	u := &UI{out: os.Stdout, in: int(os.Stdin.Fd())}
+	u := &UI{out: os.Stdout, in: int(os.Stdin.Fd()), press: make(chan rune, 1)}
 	u.size = func() (int, int) {
 		if w, h, err := term.GetSize(int(os.Stdout.Fd())); err == nil && w > 0 && h > 0 {
 			return w, h
@@ -248,8 +251,20 @@ func (u *UI) read(ctx context.Context, buf []byte) (int, error) {
 	}
 }
 
+// Press acts like a key for the question that is open.
+func (u *UI) Press(key rune) {
+	select {
+	case u.press <- key:
+	default:
+	}
+}
+
 // Forget drops what was typed before a question was visible.
 func (u *UI) Forget() {
+	select {
+	case <-u.press:
+	default:
+	}
 	if u.Interactive {
 		_ = unix.IoctlSetInt(u.in, unix.TCFLSH, unix.TCIFLUSH)
 	}
@@ -263,7 +278,24 @@ func (u *UI) Key(ctx context.Context) (rune, bool) {
 	}
 	buf := make([]byte, 64)
 	for {
-		if _, err := u.read(ctx, buf); err != nil {
+		waiting, stop := context.WithCancelCause(ctx)
+		over := make(chan struct{})
+		var pressed rune
+		go func() {
+			defer close(over)
+			select {
+			case pressed = <-u.press:
+				stop(nil)
+			case <-waiting.Done():
+			}
+		}()
+		_, err := u.read(waiting, buf)
+		stop(nil)
+		<-over
+		if pressed != 0 {
+			return pressed, true
+		}
+		if err != nil {
 			return 0, false
 		}
 		if buf[0] < ' ' || buf[0] > '~' {
@@ -271,6 +303,66 @@ func (u *UI) Key(ctx context.Context) (rune, bool) {
 		}
 		return unicode.ToLower(rune(buf[0])), true
 	}
+}
+
+// Line lets the user type a line into the board that is shown. It is false if
+// they leave instead.
+func (u *UI) Line(ctx context.Context) (string, bool) {
+	u.mu.Lock()
+	b := u.board
+	u.mu.Unlock()
+	if !u.Interactive || b == nil {
+		return "", false
+	}
+	buf := make([]byte, 4096)
+	var line, rest []byte
+	for {
+		n, err := u.read(ctx, buf)
+		if err != nil {
+			return "", false
+		}
+		var done, ok bool
+		line, rest, done, ok = edit(line, append(rest, buf[:n]...))
+		b.Do(func() { b.Typed = string(line) })
+		if done {
+			return strings.TrimSpace(string(line)), ok
+		}
+	}
+}
+
+// edit applies keys to a line. rest is the start of a character of which the
+// remaining bytes are still to come.
+func edit(line, keys []byte) (out, rest []byte, done, ok bool) {
+	if len(keys) > 0 && keys[0] == 0x1b {
+		return line, nil, false, false // arrows and the like
+	}
+	for len(keys) > 0 {
+		if !utf8.FullRune(keys) {
+			return line, keys, false, false
+		}
+		r, n := utf8.DecodeRune(keys)
+		key := keys[:n]
+		keys = keys[n:]
+		switch {
+		case r == '\n' || r == '\r':
+			return line, nil, true, true
+		case r == 4 && len(line) == 0: // Ctrl+D
+			return line, nil, true, false
+		case r == 0x7f || r == 8:
+			_, n := utf8.DecodeLastRune(line)
+			line = line[:len(line)-n]
+		case r == 0x15: // Ctrl+U
+			line = nil
+		case r == 0x17: // Ctrl+W
+			line = bytes.TrimRight(line, " ")
+			line = line[:bytes.LastIndexByte(line, ' ')+1]
+		case r == '\t':
+			line = append(line, ' ')
+		case unicode.IsPrint(r) && r != utf8.RuneError:
+			line = append(line, key...)
+		}
+	}
+	return line, nil, false, false
 }
 
 // Ask returns a line, or false if there is nobody to answer.

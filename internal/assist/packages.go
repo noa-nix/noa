@@ -82,8 +82,21 @@ func (s *Session) FindPackages(ctx context.Context) ([]*Own, error) {
 		}
 		o.New = o.Newest(tags)
 	})
+	// What the running system does not contain belongs to another computer
+	if paths, err := s.Run.Run(ctx, nil, "nix-store", "-qR", "/run/current-system"); err == nil && paths != "" {
+		have := strings.Fields(paths)
+		for _, o := range out {
+			o.Unused = !slices.ContainsFunc(have, func(p string) bool { return o.is(p, o.Version) })
+		}
+	}
 	slices.SortFunc(out, func(a, b *Own) int { return strings.Compare(a.Name, b.Name) })
 	return out, ctx.Err()
+}
+
+// is reports whether a store path is the package in this version.
+func (o *Own) is(path, version string) bool {
+	n := nix.Name(path)
+	return n == o.Name+"-"+version || strings.HasSuffix(n, "-"+o.Name+"-"+version)
 }
 
 func each(all []*Own, do func(*Own)) {
@@ -102,6 +115,9 @@ func (s *Session) put(o *Own, text []byte) error {
 // UpdatePackages moves the packages to their newest version and builds them.
 // One that does not work gets its old version back.
 func (s *Session) UpdatePackages(ctx context.Context, all []*Own, t func(*Own) *nix.Tracker) error {
+	for _, o := range all {
+		o.Unused = false // asked for, so find out for sure
+	}
 	old, texts := map[*Own][]byte{}, make(map[*Own][]byte, len(all))
 	var mu sync.Mutex
 	for _, o := range all {
@@ -174,7 +190,7 @@ func (s *Session) UpdatePackages(ctx context.Context, all []*Own, t func(*Own) *
 		each(left(), func(o *Own) {
 			var mine []string
 			for _, d := range drvs {
-				if n := nix.Name(d); n == o.Name+"-"+o.New || strings.HasSuffix(n, "-"+o.Name+"-"+o.New) {
+				if o.is(d, o.New) {
 					mine = append(mine, d+"^*")
 				}
 			}

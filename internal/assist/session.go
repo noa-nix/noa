@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -175,17 +176,20 @@ func (s *Session) Compare(ctx context.Context, systems ...string) ([][]nix.Chang
 	return out, nil
 }
 
-// NeedsRestart reports whether parts of the active system load only when the
-// computer starts.
-func NeedsRestart() bool {
+// RestartFor lists the parts of the active system that load only when the
+// computer starts, if they are newer than the loaded ones.
+func RestartFor() []string {
+	var out []string
 	for _, part := range []string{"kernel", "kernel-modules", "firmware"} {
 		booted, err1 := filepath.EvalSymlinks("/run/booted-system/" + part)
 		current, err2 := filepath.EvalSymlinks("/run/current-system/" + part)
 		if err1 == nil && err2 == nil && booted != current {
-			return true
+			if name := strings.TrimSuffix(part, "-modules"); !slices.Contains(out, name) {
+				out = append(out, name)
+			}
 		}
 	}
-	return false
+	return out
 }
 
 // logged runs a Nix command that reports its progress to t.

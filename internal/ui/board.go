@@ -84,12 +84,14 @@ const (
 	Running
 	Done
 	Failed
+	Notice // done, but worth a look
 )
 
 // Stage is one step of the work.
 type Stage struct {
 	Name, Text string
 	State      State
+	Quiet      bool          // without a clock
 	Subs       [][2]string   // what is going on inside it
 	Expect     time.Duration // its share of the bar; without it, it has none
 	Fill       float64       // 0 to 1; without it, the time tells
@@ -145,6 +147,8 @@ type Board struct {
 	Note     string
 	Question string
 	Options  []Option
+	Prompt   string // asks for a line, which Typed holds
+	Typed    string
 	Refresh  func() // called before each drawing
 
 	mu sync.Mutex
@@ -222,6 +226,11 @@ func (b *Board) lines(width, rows int, now time.Time) []string {
 	if b.Question != "" {
 		parts = append(parts, append([]string{yellow + cut(b.Question, width) + reset}, options(b.Options, width)...))
 	}
+	if b.Prompt != "" {
+		typed := []rune(b.Typed)
+		typed = typed[max(0, len(typed)-(width-3)):]
+		parts = append(parts, []string{yellow + cut(b.Prompt, width) + reset, blue + "> " + reset + string(typed) + "█"})
+	}
 	var out []string
 	for i, p := range parts {
 		if i > 0 {
@@ -244,6 +253,11 @@ func stage(s *Stage, width int, now time.Time) []string {
 		icon, name, took = cell{green, "✓", 4}, "", Clock(s.took)
 	case Failed:
 		icon, name, text, took = cell{red, "✗", 4}, "", "", Clock(s.took)
+	case Notice:
+		icon, name, text = cell{yellow, "!", 4}, "", ""
+	}
+	if s.Quiet {
+		took = ""
 	}
 	out := []string{join(width, icon, cell{name, title(s.Name), 21}, cell{text, s.Text, width - 33}, cell{dim, fmt.Sprintf("%8s", took), 8})}
 	for _, sub := range s.Subs {

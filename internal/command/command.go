@@ -50,7 +50,7 @@ var Steps = []string{"update-inputs"}
 
 // Fixed commands never involve an AI, so files cannot replace them.
 var Fixed = []*Command{
-	{Name: "history", Description: "Show earlier systems and what changed; with a number, everything since then", Args: []Arg{{Name: "number", Optional: true}}},
+	{Name: "history", Description: "Show earlier systems, or everything that changed since one", Args: []Arg{{Name: "number", Optional: true}}},
 	{Name: "rollback", Description: "Go back to the previous system, or to one from the history", Args: []Arg{{Name: "number", Optional: true}}},
 }
 

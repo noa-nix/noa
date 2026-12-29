@@ -2,6 +2,8 @@ package ui
 
 import (
 	"bytes"
+	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -129,5 +131,53 @@ func TestLongMessagesBreakBetweenWords(t *testing.T) {
 	u := &UI{size: func() (int, int) { return 30, 24 }}
 	if got := u.fold("\nshort\n   a note that is too long for this line"); got != "\nshort\n   a note that is too long for\n   this line" {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestEdit(t *testing.T) {
+	for keys, want := range map[string]string{
+		"abc\x7f\x7fd": "ad", "grün\x7f\x7fo": "gro", "one two \x17x": "one x", "abc\x15d": "d", "a\tb\x01": "a b", "\x7f": "",
+	} {
+		if got, _, done, _ := edit(nil, []byte(keys)); string(got) != want || done {
+			t.Errorf("%q: %q %t", keys, got, done)
+		}
+	}
+	line, rest, _, _ := edit(nil, []byte("f\xc3"))
+	line, rest, done, ok := edit(line, append(rest, "\xbcr\n"...))
+	if string(line) != "für" || len(rest) != 0 || !done || !ok {
+		t.Errorf("%q %q %t %t", line, rest, done, ok)
+	}
+	if line, _, _, _ := edit([]byte("a"), []byte("\x1b[D")); string(line) != "a" {
+		t.Errorf("an arrow wrote %q", line)
+	}
+	if _, _, done, ok := edit(nil, []byte{4}); !done || ok {
+		t.Error("Ctrl+D leaves")
+	}
+}
+
+func TestANotificationCanAnswer(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	u := &UI{Interactive: true, out: &bytes.Buffer{}, in: int(r.Fd()), press: make(chan rune, 1), size: func() (int, int) { return 80, 24 }}
+	time.AfterFunc(50*time.Millisecond, func() { u.Press('y') })
+	if k, ok := u.Key(t.Context()); !ok || k != 'y' {
+		t.Errorf("%q %t", k, ok)
+	}
+	if _, err := w.WriteString("N"); err != nil {
+		t.Fatal(err)
+	}
+	if k, ok := u.Key(t.Context()); !ok || k != 'n' {
+		t.Errorf("%q %t", k, ok)
+	}
+	u.Press('y')
+	u.Forget() // it was meant for an earlier question
+	ctx, stop := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer stop()
+	if k, ok := u.Key(ctx); ok {
+		t.Errorf("an old answer came back: %q", k)
 	}
 }

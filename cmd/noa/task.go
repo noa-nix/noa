@@ -17,6 +17,7 @@ import (
 
 	"github.com/noa-nix/noa/internal/agent"
 	"github.com/noa-nix/noa/internal/assist"
+	"github.com/noa-nix/noa/internal/desktop"
 	"github.com/noa-nix/noa/internal/nix"
 	"github.com/noa-nix/noa/internal/repo"
 	"github.com/noa-nix/noa/internal/ui"
@@ -266,7 +267,7 @@ func (a *app) named(names, inputs []string, own []*assist.Own) ([]string, []*ass
 func (a *app) packages(ctx context.Context, p *plan, own []*assist.Own, named bool) (news, updated string, err error) {
 	var todo []*assist.Own
 	for _, o := range own {
-		if o.New != "" && (named || o.Note == "") {
+		if o.New != "" && (named || o.Note == "" && !o.Unused) {
 			todo = append(todo, o)
 		}
 	}
@@ -330,7 +331,9 @@ func state(o *assist.Own) string {
 	switch {
 	case o.Why != "":
 		return "not checked: " + o.Why
-	case o.New != "" && !o.Unused:
+	case o.Unused:
+		return "not on this computer"
+	case o.New != "":
 		return o.New + " is out"
 	}
 	return "the newest version"
@@ -488,6 +491,9 @@ func (j *job) end() {
 	<-j.done
 }
 
+// away is after how long somebody may have stopped looking at the terminal.
+const away = 20 * time.Second
+
 // review shows a valid change and asks for approval. A plain update is already
 // built meanwhile, for anything else only the downloads start. It returns the
 // next message for the AI, or why the build failed.
@@ -514,6 +520,9 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 	}
 
 	asking, failed := context.WithCancel(ctx)
+	asked := time.Now()
+	var offers sync.WaitGroup // notifications, which must not outlive the question
+	defer offers.Wait()
 	defer failed()
 	question := "Apply this?"
 	var j *job
@@ -529,7 +538,11 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 			p.Do(func() {
 				if p.Question != "" {
 					p.Question = "The build is done. Switch now?"
-					go tell(a.host+" is ready", "The update is built. Switch to it when it suits you.")
+					if time.Since(asked) > away {
+						offers.Go(func() {
+							desktop.Offer(asking, a.host+": the update is ready", "What changes: "+brief(slices.Clone(c.Updates)), "Switch now", func() { a.Press('y') })
+						})
+					}
 				}
 			})
 		})
@@ -606,6 +619,9 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 				}
 				if changed.Drv != c.Drv {
 					j.end()
+					// The button of a notification must not approve this change
+					failed()
+					offers.Wait()
 					return a.review(ctx, changed, nil, nil)
 				}
 				c = changed
@@ -617,6 +633,8 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 		}
 	}
 
+	failed() // takes the notification away
+	answeredAt := time.Now()
 	board.Do(func() { board.Question = "" })
 	if p == nil {
 		a.Keep()
@@ -648,7 +666,15 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 		r.end()
 		return "", a.failure(p, j), nil
 	}
-	return "", nil, a.apply(ctx, c, p, r, j.system)
+	err = a.apply(ctx, c, p, r, j.system)
+	if time.Since(answeredAt) > away {
+		title, text := a.host+": done", "What changed: "+brief(slices.Clone(c.Updates))
+		if err != nil {
+			title, text = a.host+": it did not work", "The previous system is still running. The terminal shows why."
+		}
+		desktop.Tell(title, text)
+	}
+	return "", nil, err
 }
 
 // built records the end of a build.
@@ -682,7 +708,7 @@ func (a *app) failure(p *plan, j *job) error {
 		}
 	}
 	a.Raw("")
-	go tell("One package could not be built", "noa is looking for a fix.")
+	go desktop.Tell(a.host+": something could not be built", "noa is looking for a fix.")
 	return j.err
 }
 
@@ -757,7 +783,7 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 
 // restart tells if the active system is not completely running yet.
 func (a *app) restart() {
-	if assist.NeedsRestart() {
+	if len(assist.RestartFor()) > 0 {
 		a.Warn("Restart when it suits you: a new kernel or firmware only loads then.")
 	}
 }
@@ -780,10 +806,6 @@ func (a *app) sudo(ctx context.Context, out *bytes.Buffer, name string, args ...
 	}
 	out.WriteString(text)
 	return err
-}
-
-func tell(title, text string) {
-	_ = exec.Command("notify-send", "-a", "noa", title, text).Run() // nice to have
 }
 
 func items(c *assist.Checked) int { return len(c.Plan.Fetch) + len(c.Plan.Build) }

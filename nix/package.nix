@@ -3,6 +3,7 @@
   buildGoModule,
   makeWrapper,
   bubblewrap,
+  dbus,
   gitMinimal,
 }:
 buildGoModule {
@@ -17,12 +18,13 @@ buildGoModule {
       ../internal
     ];
   };
-  vendorHash = "sha256-uEdqh0t1kHx+G72bH9Dp55e3iKuInHYQTXL030OuG+8=";
+  vendorHash = "sha256-0iWRkuMowWpXvZdc386wbUNwa87vzYjwlKYBuOCH4xc=";
   env.CGO_ENABLED = 0;
   ldflags = [ "-X main.version=0.1.0-dev" ];
   nativeBuildInputs = [ makeWrapper ];
   nativeCheckInputs = [
     bubblewrap
+    dbus
     gitMinimal
   ];
   # Nix, sudo and the AI clients come from the system

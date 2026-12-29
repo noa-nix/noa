@@ -2,9 +2,11 @@ package repo
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -197,5 +199,33 @@ func TestRevert(t *testing.T) {
 	run(t, r.Root, "switch", "-qc", "other")
 	if _, err := r.Revert([]string{first.Hash()}); err == nil {
 		t.Error("the commit is on another branch")
+	}
+}
+
+func TestState(t *testing.T) {
+	r, _ := setup(t)
+	state := func() string {
+		t.Helper()
+		changed, ahead, err := r.State()
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(changed)
+		return fmt.Sprint(changed, ahead)
+	}
+	if got := state(); got != "[] 0" {
+		t.Errorf("an encrypted file is no change: %s", got)
+	}
+	remote := t.TempDir()
+	run(t, remote, "init", "-q", "--bare")
+	run(t, r.Root, "remote", "add", "origin", remote)
+	run(t, r.Root, "push", "-qu", "origin", "main")
+	run(t, r.Root, "commit", "-q", "--allow-empty", "-m", "two")
+	put(t, r.Root, "a.nix", "changed\n")
+	put(t, r.Root, "staged.nix", "s\n")
+	run(t, r.Root, "add", "staged.nix")
+	run(t, r.Root, "rm", "-q", "a/b/c.nix")
+	if got := state(); got != "[a.nix a/b/c.nix staged.nix] 1" {
+		t.Error(got)
 	}
 }
