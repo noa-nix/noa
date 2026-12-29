@@ -18,7 +18,7 @@ import (
 
 // Provider is an AI service. The order in the file is the fallback order.
 type Provider struct {
-	Kind   string            `yaml:"kind"` // claude or chat
+	Kind   string            `yaml:"kind"` // claude, codex or chat
 	Name   string            `yaml:"name"`
 	URL    string            `yaml:"url"`
 	Key    string            `yaml:"key-file"`
@@ -94,7 +94,10 @@ func Load(dirs []string) (*Config, error) {
 	return c, nil
 }
 
-var claudeModels = map[string]string{"fast": "haiku", "normal": "sonnet", "thorough": "opus"}
+var (
+	claudeModels = map[string]string{"fast": "haiku", "normal": "sonnet", "thorough": "opus"}
+	codexEfforts = map[string]string{"fast": "low", "normal": "medium", "thorough": "high"}
+)
 
 // Agents builds the providers for a level.
 func (c *Config) Agents(level string) ([]agent.Provider, error) {
@@ -110,6 +113,8 @@ func (c *Config) Agents(level string) ([]agent.Provider, error) {
 				model = claudeModels[level]
 			}
 			out = append(out, agent.Claude{Model: model})
+		case "codex": // without a model it picks its own
+			out = append(out, agent.Codex{Model: model, Effort: codexEfforts[level]})
 		case "chat":
 			if p.Name == "" || p.URL == "" || model == "" {
 				return nil, errors.New("a chat provider needs name, url and models.normal")
@@ -129,7 +134,7 @@ func (c *Config) Agents(level string) ([]agent.Provider, error) {
 			}
 			out = append(out, agent.Chat{Label: p.Name, URL: p.URL, Model: model, Key: key, Costs: paid})
 		default:
-			return nil, fmt.Errorf("unknown provider kind %q (known: claude, chat)", p.Kind)
+			return nil, fmt.Errorf("unknown provider kind %q (known: claude, codex, chat)", p.Kind)
 		}
 	}
 	return out, nil

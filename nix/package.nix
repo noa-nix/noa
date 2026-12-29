@@ -31,6 +31,8 @@ buildGoModule {
   postFixup = "wrapProgram $out/bin/noa --suffix PATH : ${lib.makeBinPath [ bubblewrap ]}";
   meta = {
     description = "Plain-language assistant for NixOS";
+    homepage = "https://github.com/noa-nix/noa";
+    license = lib.licenses.mit;
     mainProgram = "noa";
     platforms = lib.platforms.linux;
   };

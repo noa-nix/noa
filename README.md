@@ -63,6 +63,7 @@ use-gh-login: false       # see below
 # The AI services in the order in which they are tried
 providers:
   - kind: claude          # the installed Claude Code with your subscription
+  - kind: codex           # the installed Codex with your ChatGPT subscription
   - kind: chat            # any service with an OpenAI-compatible interface
     name: <service-name>
     url: https://<service>/v1
@@ -73,7 +74,7 @@ providers:
 
 | Setting | Description |
 |---------|-------------|
-| `providers` | If one service is down or its limit is reached, the next one continues. noa asks before it uses a service with a key, because that may cost money. Set `paid: false` if it does not |
+| `providers` | If one service is down or its limit is reached, the next one continues. noa asks before it uses a service with a key, because that may cost money. Set `paid: false` if it does not. Without this setting noa uses only Claude Code |
 | `use-gh-login` | Lets the search for updates use the GitHub login of the `gh` program, because GitHub allows only 60 requests per hour without one. Off by default, and only you can turn it on for yourself, not `/etc/noa` |
 
 Without any AI service, `update`, `history` and `rollback` still work.
@@ -108,3 +109,7 @@ nix build                                           # builds noa and runs the un
 nix build .#checks.x86_64-linux.activation -L       # activates, fails and goes back in a virtual machine
 nix build .#checks.x86_64-linux.secrets -L          # tries to get secrets out before the approval
 ```
+
+## License
+
+[MIT](LICENSE)
