@@ -108,7 +108,14 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 			return err
 		}
 	}
-	if cmd == nil {
+	var earlier *conversation
+	if fixed != nil && fixed.Name == "continue" {
+		if earlier, err = lastConversation(); err != nil {
+			return err
+		}
+		cmd = &command.Command{Level: earlier.Level, ReadOnly: earlier.ReadOnly}
+		prompt = strings.Join(rest, " ")
+	} else if cmd == nil {
 		cmd = &command.Command{Level: "normal"}
 	} else if prompt, err = cmd.Fill(rest); err != nil {
 		return err
@@ -140,11 +147,15 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 		times: loadTimes(filepath.Join(cache, "noa", "times.json"))}
 	s.Notify, s.UseGH, s.Inputs = a.notify, cfg.UseGHLogin, cfg.Inputs
 	if fixed != nil && place.Kind != repo.NoFlake {
-		number := strings.Join(rest, "")
-		if fixed.Name == "history" {
-			return a.history(ctx, number)
+		words := strings.Join(rest, " ")
+		switch fixed.Name {
+		case "history":
+			return a.history(ctx, words)
+		case "rollback":
+			return a.rollback(ctx, words)
+		case "search":
+			return a.find(ctx, words)
 		}
-		return a.rollback(ctx, number)
 	}
 	chain := &agent.Chain{Providers: providers}
 	chain.OnSwitch = func(name string, err error) { u.Note(name + " is not available: " + assist.Printable(err.Error())) }
@@ -160,6 +171,15 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	if err := s.EnsureLock(ctx); err != nil {
 		return err
 	}
+	if earlier != nil {
+		if prompt != "" {
+			a.title = prompt
+		}
+		if prompt, err = a.resume(ctx, earlier, prompt); err != nil || prompt == "" {
+			return err
+		}
+	}
+	defer a.keepConversation(cmd, len(a.talk.History))
 	if slices.Contains(cmd.Steps, "update-inputs") {
 		next, err := a.update(ctx, cfg.Inputs, rest, prompt, cmd.Explains)
 		if err != nil || next == "" {

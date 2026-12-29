@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- `noa continue` goes on with the last conversation.
+- `noa search` finds programs, also without AI. The names `continue` and `search` can no longer be used for your own commands.
+- `noa fix` still sees the rest if one of its looks at the system fails, for example at a disk that cannot be read.
+
 ## 0.1.0
 
 The first version.

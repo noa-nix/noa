@@ -121,7 +121,7 @@ func transcript(history []Message) string {
 		return history[0].Text
 	}
 	var b strings.Builder
-	b.WriteString("This is the conversation so far. Files you changed earlier are still changed. Answer the last message.\n")
+	b.WriteString("This is the conversation so far. Files you changed earlier are still changed, unless noa says otherwise. Answer the last message.\n")
 	for _, m := range history {
 		who := "assistant"
 		if m.User {

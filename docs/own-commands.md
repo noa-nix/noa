@@ -48,7 +48,7 @@ Each argument has these settings:
 noa checks the arguments before it asks the AI. A misspelled setting is an error, so that a restriction such as `read-only` never gets lost unnoticed.
 
 !!! note
-    `history`, `rollback`, `help` and `version` cannot be replaced.
+    `continue`, `search`, `history`, `rollback`, `help` and `version` cannot be replaced.
 
 ## See Also
 

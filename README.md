@@ -60,6 +60,8 @@ For common tasks there are commands:
 | `noa install <programs...>` | Installs programs |
 | `noa remove <programs...>` | Removes programs |
 | `noa fix <problem...>` | Finds and repairs a problem |
+| `noa continue [message...]` | Goes on with the last conversation |
+| `noa search <words...>` | Searches for programs, without AI |
 | `noa history [number]` | Lists earlier systems, or everything that changed since one |
 | `noa rollback [number]` | Goes back to the previous system, or to a certain one |
 

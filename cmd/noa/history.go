@@ -27,14 +27,16 @@ type applied struct {
 	Commit string // empty if the configuration stayed as it was
 }
 
-func stateFile() string {
+func stateDir() string {
 	dir := os.Getenv("XDG_STATE_HOME")
 	if dir == "" {
 		home, _ := os.UserHomeDir()
 		dir = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(dir, "noa", "applied.json")
+	return filepath.Join(dir, "noa")
 }
+
+func stateFile() string { return filepath.Join(stateDir(), "applied.json") }
 
 func remembered() map[int]applied {
 	out := map[int]applied{}

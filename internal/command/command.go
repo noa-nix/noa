@@ -48,14 +48,16 @@ type Command struct {
 // Steps lists the fixed steps a command can ask for.
 var Steps = []string{"update-inputs"}
 
-// Fixed commands never involve an AI, so files cannot replace them.
+// Fixed commands have no prompt, so files cannot replace them.
 var Fixed = []*Command{
+	{Name: "continue", Description: "Go on with the last conversation", Args: []Arg{{Name: "message", Optional: true, Rest: true}}},
+	{Name: "search", Description: "Search for programs, without AI", Args: []Arg{{Name: "words", Rest: true}}},
 	{Name: "history", Description: "Show earlier systems, or everything that changed since one", Args: []Arg{{Name: "number", Optional: true}}},
 	{Name: "rollback", Description: "Go back to the previous system, or to one from the history", Args: []Arg{{Name: "number", Optional: true}}},
 }
 
 // Reserved names cannot be commands.
-var Reserved = []string{"help", "version", Fixed[0].Name, Fixed[1].Name}
+var Reserved = []string{"help", "version", "continue", "search", "history", "rollback"}
 
 var (
 	validName   = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)

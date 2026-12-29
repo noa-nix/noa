@@ -242,6 +242,9 @@ func split(line string, commands map[string]*command.Command) []string {
 		return nil
 	}
 	c := commands[words[0]]
+	if words[0] == "continue" {
+		return words
+	}
 	fixed := slices.ContainsFunc(command.Fixed, func(c *command.Command) bool { return c.Name == words[0] }) || slices.Contains([]string{"help", "version"}, words[0])
 	if (fixed || c != nil && len(c.Steps) > 0) && len(words) > 2 {
 		return []string{line} // such as "update my notes about the printer"

@@ -484,3 +484,37 @@ func TestOnlyCredentialsAreHidden(t *testing.T) {
 		}
 	}
 }
+
+func TestFindPrograms(t *testing.T) {
+	s := session(t)
+	s.Run = runner(func(line string) (string, error) {
+		return `{"legacyPackages.x.vlc":{"version":"3","description":"Media player"},"legacyPackages.x.mpv":{"version":"1","description":"Another media player"},"legacyPackages.x.htop":{"version":"2","description":"Process viewer"}}`, nil
+	})
+	if err := os.WriteFile(filepath.Join(s.base, "flake.lock"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	found, total, err := s.FindPrograms(t.Context(), "Media Player", 1)
+	if err != nil || total != 2 || len(found) != 1 || found[0].Name != "mpv" || found[0].Installed {
+		t.Errorf("%+v %d %v", found, total, err)
+	}
+	if _, total, err := s.FindPrograms(t.Context(), "nothing like it", 5); err != nil || total != 0 {
+		t.Error(total, err)
+	}
+}
+
+func TestAReportSurvivesOneFailure(t *testing.T) {
+	s := session(t)
+	s.Run = runner(func(line string) (string, error) {
+		if strings.HasPrefix(line, "df") { // it fails if it cannot read one of the disks
+			return "/boot 100%", errors.New("df: /mnt: denied")
+		}
+		return "", errors.New("lsblk: broken")
+	})
+	out, err := call(t, s, "system_report", map[string]string{"topic": "disks"})
+	if err != nil || !strings.Contains(out, "/boot 100%") || !strings.Contains(out, "/mnt: denied") || !strings.Contains(out, "lsblk: broken") {
+		t.Errorf("%q %v", out, err)
+	}
+	if out, err := call(t, s, "system_report", map[string]string{"topic": "memory"}); err == nil {
+		t.Errorf("nothing could be read: %q", out)
+	}
+}

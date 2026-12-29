@@ -14,10 +14,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         last = body["messages"][-1]
         message = {"role": "assistant", "content": "Prepared."}
-        if last["role"] == "user" and not last["content"].startswith("[Message from noa"):
-            path, _, content = last["content"].partition(" := ")
-            arguments = json.dumps({"path": path, "content": content})
-            call = {"id": "1", "type": "function", "function": {"name": "write_file", "arguments": arguments}}
+        # What the user says when a conversation goes on
+        said = last["content"].split("The user now says: ")[-1]
+        if last["role"] == "tool" and body["messages"][-2]["tool_calls"][0]["function"]["name"] == "read_log":
+            message["content"] = "The log says: " + said
+        elif last["role"] == "user" and said == "how many":
+            message["content"] = f"I see {len(body['messages'])} messages."
+        elif last["role"] == "user" and not said.startswith("[Message from noa"):
+            name, arguments = "read_log", {"unit": said.removeprefix("log ")}
+            if not said.startswith("log "):
+                path, _, content = said.partition(" := ")
+                name, arguments = "write_file", {"path": path, "content": content}
+            call = {"id": "1", "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}
             message = {"role": "assistant", "content": "", "tool_calls": [call]}
         data = json.dumps({"choices": [{"message": message}]}).encode()
         self.send_response(200)

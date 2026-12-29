@@ -145,6 +145,7 @@ testers.runNixOSTest {
     };
 
   testScript = ''
+    import re
     import shlex
 
     def alice(command):
@@ -153,7 +154,8 @@ testers.runNixOSTest {
         return out
 
     def noa(*words):
-        return alice("cd /tmp && python3 ${./drive.py} ${noa}/bin/noa " + shlex.join(words))
+        out = alice("cd /tmp && python3 ${./drive.py} ${noa}/bin/noa " + shlex.join(words))
+        return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", out)  # without colors
 
     def commits():
         return int(alice("git -C config rev-list --count HEAD"))
@@ -234,18 +236,32 @@ testers.runNixOSTest {
             assert "It is active, but something did not start" in out, out
             machine.succeed("grep warn /etc/marker")
 
+        with subtest("the AI can read why a service failed"):
+            out = noa("log sad.service")
+            assert "The log says" in out and "sad.service: Failed with result" in out, out
+
+        with subtest("a conversation goes on where it ended"):
+            before = state()
+            assert "Nothing was changed" in noa("host.nix := good", "n")
+            out = noa("continue how many")
+            # the rules, the request, its answer and the new message
+            assert "Continuing: host.nix := good" in out and "I see 4 messages" in out, out
+            out = noa("continue host.nix := good", "y")
+            assert "Done. It is active" in out, out
+            assert commits() == before[0] + 1
+
         def pushed():
             return alice("git -C remote rev-parse HEAD") == alice("git -C config rev-parse HEAD")
 
         with subtest("noa only pushes if the user turned that on"):
             alice("git init -q --bare remote && cd config && git remote add origin ~/remote && git push -qu origin HEAD")
             assert pushed()
-            out = noa("host.nix := good", "y")
-            assert "Done. It is active" in out and "not pushed" in out, out
+            out = noa("host.nix := warn", "y")
+            assert "It is active, but something did not start" in out and "not pushed" in out, out
             assert not pushed()
             alice("mkdir -p .config/noa && echo 'push: true' > .config/noa/config.yaml")
-            out = noa("host.nix := warn", "y")
-            assert "It is active, but something did not start" in out and "not pushed" not in out, out
+            out = noa("host.nix := good", "y")
+            assert "Done. It is active" in out and "not pushed" not in out, out
             assert pushed()
 
         with subtest("a change that was taken back is not pushed"):
@@ -256,9 +272,9 @@ testers.runNixOSTest {
 
         with subtest("the change stays active if it cannot be pushed"):
             alice("mv remote gone")
-            out = noa("host.nix := good", "y")
-            assert "Done. It is active" in out and "only on this computer" in out, out
-            machine.succeed("grep good /etc/marker")
+            out = noa("host.nix := warn", "y")
+            assert "It is active" in out and "only on this computer" in out, out
+            machine.succeed("grep warn /etc/marker")
     '';
     # A usual NixOS: sudo asks, and the configuration may belong to root
     password = ''

@@ -50,11 +50,11 @@ func (s *Session) report(ctx context.Context, a map[string]string) (string, erro
 		return "No restart is due.", nil
 	}
 	var parts []string
+	var errs []error
+	found := false
 	for _, c := range r.cmds {
 		out, err := s.Run.Run(ctx, nil, c[0], c[1:]...)
-		if err != nil {
-			return "", err
-		}
+		found = found || err == nil || strings.TrimSpace(out) != ""
 		if a["topic"] == "processes" { // the first round of top is an average since boot
 			if i := strings.LastIndex(out, "\ntop - "); i >= 0 {
 				out = out[i+1:]
@@ -62,7 +62,14 @@ func (s *Session) report(ctx context.Context, a map[string]string) (string, erro
 			lines := strings.SplitN(out, "\n", 33)
 			out = strings.Join(lines[:min(len(lines), 32)], "\n")
 		}
+		if err != nil { // often only a part is missing, such as one disk
+			errs = append(errs, err)
+			out += "\n(incomplete: " + err.Error() + ")"
+		}
 		parts = append(parts, out)
+	}
+	if !found {
+		return "", errors.Join(errs...)
 	}
 	return strings.Join(parts, "\n"), nil
 }

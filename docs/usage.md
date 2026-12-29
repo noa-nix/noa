@@ -21,12 +21,24 @@ For common tasks there are commands:
 | `noa install <programs...>` | Installs programs |
 | `noa remove <programs...>` | Removes programs |
 | `noa fix <problem...>` | Finds and repairs a problem |
+| `noa continue [message...]` | Goes on with the last conversation |
+| `noa search <words...>` | Searches for programs, without AI |
 | `noa history [number]` | Lists earlier systems, or everything that changed since one |
 | `noa rollback [number]` | Goes back to the previous system, or to a certain one |
 
 Add `--dry-run` to see the result without applying anything.
 
 Before anything is applied, noa shows what changes and asks. You can also answer with a wish, and noa changes its proposal.
+
+## Going On
+
+noa remembers the last conversation, also if you said no at the end:
+
+```bash
+noa continue "but keep more of the old versions"
+```
+
+Without a message, noa shows its last answer and asks. For this, it keeps the text of that one conversation in `~/.local/state/noa`, where only you can read it.
 
 ## Your Own Packages
 

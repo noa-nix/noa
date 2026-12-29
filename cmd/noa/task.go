@@ -35,6 +35,7 @@ type app struct {
 	host    string
 	times   *times
 	fixing  bool // the AI repairs a failed build
+	applied bool // a change is active
 
 	mu     sync.Mutex
 	doing  *ui.Stage // shows what the session reports
@@ -777,6 +778,7 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 	a.Keep()
 	a.Raw("")
 	if active {
+		a.applied = true
 		remember(system, string(title), commit)
 	}
 	switch {

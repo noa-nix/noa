@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 
 	"github.com/noa-nix/noa/internal/agent"
+	"github.com/noa-nix/noa/internal/nix"
 )
 
 const maxOutput = 24 << 10
@@ -213,8 +214,6 @@ type pkg struct {
 	Description string `json:"description"`
 }
 
-// packages returns the package index. Building it takes most of a minute, so
-// it is kept until the inputs change.
 // kept reads a list that belongs to the versions in flake.lock from the cache,
 // or makes it, which takes a while.
 func kept[T any](s *Session, name, what string, make func() (T, error)) (T, error) {
@@ -245,6 +244,8 @@ func kept[T any](s *Session, name, what string, make func() (T, error)) (T, erro
 	return list, nil
 }
 
+// packages returns the package index. Building it takes most of a minute, so
+// it is kept until the inputs change.
 func (s *Session) packages(ctx context.Context) ([]pkg, error) {
 	if s.index != nil {
 		return s.index, nil
@@ -318,6 +319,30 @@ func best[T any](items []T, limit int, score func(T) int) []T {
 		out = append(out, h.item)
 	}
 	return out
+}
+
+// Program is a package that the user can install.
+type Program struct {
+	Name, Version, Description string
+	Installed                  bool // in this version, as far as noa can tell
+}
+
+// FindPrograms returns the packages that fit best, and how many there are.
+func (s *Session) FindPrograms(ctx context.Context, words string, limit int) (found []Program, total int, err error) {
+	all, err := s.packages(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	have := map[string]bool{}
+	for _, p := range s.installed(ctx) {
+		name, version := nix.SplitName(nix.Name(p))
+		have[name+" "+version] = true
+	}
+	hits := best(all, len(all), func(p pkg) int { return rank(p.Attr, p.Description, words) })
+	for _, p := range hits[:min(limit, len(hits))] {
+		found = append(found, Program{Name: p.Attr, Version: p.Version, Description: p.Description, Installed: have[p.Attr+" "+p.Version]})
+	}
+	return found, len(hits), nil
 }
 
 func (s *Session) searchPackages(ctx context.Context, a map[string]string) (string, error) {

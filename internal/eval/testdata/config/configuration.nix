@@ -5,6 +5,7 @@
     ./hardware-configuration.nix
     ./modules/desktop.nix
     ./modules/programs.nix
+    ./modules/services.nix
   ];
 
   boot.loader.systemd-boot.enable = true;
