@@ -61,3 +61,5 @@
   .sky .wrap { gap: 0; padding-top: 2rem; } .sky .say { padding-bottom: 1.5rem; }
   .boat { width: 75%; margin: 0 auto 2.2rem; }
 }
+/* The tabs show all pages; the menu on the left would only repeat the current one */
+@media (min-width: 76.25em) { .md-sidebar--primary { display: none; } }
