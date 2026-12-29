@@ -49,6 +49,7 @@ type Progress struct {
 type Stale struct {
 	Silent  []string
 	Limited []string // refused by GitHub because of too many requests
+	Changed []string // folders with changes that are not committed
 }
 
 // Tracker turns the internal-json log of one Nix command into progress.
@@ -63,6 +64,7 @@ type Tracker struct {
 	Messages []string // errors, without colours
 	Other    []string // anything that is not a log event
 	Failures []Failure
+	Unlocked string // the input because of which Nix did not save the update
 	Stale    Stale
 	OnSource func(name string) // called for each input that Nix looks up
 }
@@ -94,6 +96,7 @@ var (
 	ansi        = regexp.MustCompile("\x1b\\[[0-9;]*m")
 	source      = regexp.MustCompile(`(?:api\.github\.com/repos/[^/']+/|^fetching Git repository '.*/)([^/']+?)(?:\.git)?(?:/commits/.*)?'$`)
 	stale       = regexp.MustCompile(`(?s)^[^']*'([^']+)'.*(?:using cached version|using expired cached ref|continuing with the most recent version)`)
+	unlocked    = regexp.MustCompile(`not writing.* lock file .*unlocked input \('([^']+)'\)`)
 	repoName    = regexp.MustCompile(`(?:api\.github\.com/repos/[^/]+/|/)([^/]+?)(?:\.git)?(?:/commits/.*)?$`)
 	cannotBuild = regexp.MustCompile(`Cannot build '([^']+\.drv)'`)
 	mismatchDrv = regexp.MustCompile(`hash mismatch in fixed-output derivation '([^']+)'`)
@@ -129,6 +132,8 @@ func (t *Tracker) Line(line string) {
 		msg := ansi.ReplaceAllString(e.Msg, "")
 		if e.Level == 0 {
 			t.message(msg)
+		} else if m := unlocked.FindStringSubmatch(msg); m != nil {
+			t.Unlocked = m[1]
 		} else if m := stale.FindStringSubmatch(msg); m != nil {
 			name := m[1]
 			if r := repoName.FindStringSubmatch(name); r != nil {

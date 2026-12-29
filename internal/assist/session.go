@@ -23,6 +23,7 @@ type Session struct {
 	Copy   *repo.Copy
 	Host   string
 	Run    nix.Runner
+	UseGH  bool              // the user allowed to use the login of gh
 	Cache  string            // directory for the package index
 	Notify func(what string) // what is happening, in plain words
 
@@ -161,11 +162,32 @@ func (s *Session) UpdateInputs(ctx context.Context, inputs []string) (moved stri
 	if err != nil {
 		return "", stale, err
 	}
-	t := nix.NewTracker()
-	t.OnSource = func(name string) { s.Notify("Looking at " + name) }
-	args := append([]string{"flake", "update", "--flake", "path:" + s.Copy.Dir}, inputs...)
-	if _, err := s.logged(ctx, t, args...); err != nil {
-		return "", stale, err
+	if s.UseGH {
+		ctx = s.withGH(ctx)
+	}
+	for {
+		t := nix.NewTracker()
+		t.OnSource = func(name string) { s.Notify("Looking at " + name) }
+		args := append([]string{"flake", "update", "--warn-dirty", "--flake", "path:" + s.Copy.Dir}, inputs...)
+		if _, err := s.logged(ctx, t, args...); err != nil {
+			return "", stale, err
+		}
+		changed := stale.Changed
+		stale = t.Stale
+		stale.Changed = changed
+		if t.Unlocked == "" {
+			break
+		}
+		// Nix dropped the whole update, so try again without that one
+		name, rest, err := without(before, inputs, t.Unlocked)
+		if err != nil {
+			return "", stale, err
+		}
+		stale.Changed = append(stale.Changed, name)
+		if len(rest) == 0 {
+			break // no names would mean all of them
+		}
+		inputs = rest
 	}
 	after, err := os.ReadFile(lock)
 	if err != nil {
@@ -182,7 +204,37 @@ func (s *Session) UpdateInputs(ctx context.Context, inputs []string) (moved stri
 	for _, m := range changes {
 		out = append(out, m.String())
 	}
-	return strings.Join(out, ", "), t.Stale, nil
+	return strings.Join(out, ", "), stale, nil
+}
+
+// without finds the input with this address and returns the others.
+func without(lock []byte, inputs []string, address string) (name string, rest []string, err error) {
+	sources, err := nix.Sources(lock, inputs)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, x := range sources {
+		if name == "" && x.URL != "" && strings.Contains(address, x.URL) {
+			name = x.Name
+			continue
+		}
+		rest = append(rest, x.Name)
+	}
+	if name == "" {
+		return "", nil, fmt.Errorf("Nix cannot save the update, because a source is a folder with changes that are not committed: %s", address)
+	}
+	return name, rest, nil
+}
+
+// withGH lets Nix sign in to GitHub like gh, for a higher limit of requests.
+// Only the search for updates gets this, never anything the AI does.
+func (s *Session) withGH(ctx context.Context) context.Context {
+	out, err := s.Run.Run(ctx, nil, "gh", "auth", "token", "--hostname", "github.com")
+	token := strings.TrimSpace(out)
+	if err != nil || token == "" || strings.ContainsAny(token, " \n") {
+		return ctx // it works without, just not as often
+	}
+	return nix.WithEnv(ctx, "NIX_CONFIG="+strings.TrimSpace(os.Getenv("NIX_CONFIG")+"\nextra-access-tokens = github.com="+token))
 }
 
 // Sources lists the inputs and the age of their versions in use.

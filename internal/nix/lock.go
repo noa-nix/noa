@@ -1,6 +1,7 @@
 package nix
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -32,6 +33,7 @@ func (c InputChange) String() string {
 type Source struct {
 	Name string
 	At   time.Time
+	URL  string // as written in the flake, or a path; empty for GitHub and the like
 }
 
 // Age describes the date: "from 28 Dec, yesterday".
@@ -62,7 +64,8 @@ func Sources(lock []byte, only []string) ([]Source, error) {
 		if json.Unmarshal(ref, &node) != nil || (len(only) > 0 && !slices.Contains(only, name)) {
 			continue // "follows" another input, or is not asked for
 		}
-		out = append(out, Source{name, time.Unix(l.Nodes[node].Locked.LastModified, 0)})
+		n := l.Nodes[node]
+		out = append(out, Source{name, time.Unix(n.Locked.LastModified, 0), cmp.Or(n.Original.URL, n.Original.Path)})
 	}
 	slices.SortFunc(out, func(a, b Source) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
@@ -77,6 +80,10 @@ type lockFile struct {
 			NarHash      string `json:"narHash"`
 			Rev          string `json:"rev"`
 		} `json:"locked"`
+		Original struct {
+			URL  string `json:"url"`
+			Path string `json:"path"`
+		} `json:"original"`
 	} `json:"nodes"`
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/noa-nix/noa/internal/proc"
@@ -20,6 +21,20 @@ type Runner interface {
 
 // Exec runs programs for real.
 type Exec struct{}
+
+type envKey struct{}
+
+// WithEnv adds variables to the programs run with this context. Unlike
+// arguments, other users cannot see them.
+func WithEnv(ctx context.Context, vars ...string) context.Context {
+	return context.WithValue(ctx, envKey{}, append(Env(ctx), vars...))
+}
+
+// Env returns the variables added by WithEnv.
+func Env(ctx context.Context) []string {
+	vars, _ := ctx.Value(envKey{}).([]string)
+	return slices.Clone(vars)
+}
 
 // Error is a command that failed.
 type Error struct {
@@ -42,6 +57,7 @@ func (e *Error) Unwrap() error { return e.Err }
 func (Exec) Run(ctx context.Context, onLine func(string), name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	proc.Contain(cmd)
+	cmd.Env = append(cmd.Env, Env(ctx)...)
 	var stdout, tail bytes.Buffer
 	cmd.Stdout = &stdout
 	pr, pw := io.Pipe()

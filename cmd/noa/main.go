@@ -112,7 +112,7 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	}
 	a := &app{UI: u, dry: dry, session: s, title: strings.Join(args, " "), host: cfg.Host,
 		times: loadTimes(filepath.Join(cache, "noa", "times.json"))}
-	s.Notify = a.notify
+	s.Notify, s.UseGH = a.notify, cfg.UseGHLogin
 	chain := &agent.Chain{Providers: providers}
 	chain.OnSwitch = func(name string, err error) { u.Note(name + " is not available: " + assist.Printable(err.Error())) }
 	chain.AllowPaid = func(name string) bool {

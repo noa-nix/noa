@@ -33,14 +33,21 @@ type Config struct {
 	Inputs    []string   `yaml:"inputs"` // what update touches; all if empty
 	Providers []Provider `yaml:"providers"`
 
+	// Lets update look at GitHub with the login of the gh program. noa never
+	// uses the login of another program unless its owner turned that on.
+	UseGHLogin bool `yaml:"use-gh-login"`
+
 	Instructions string   `yaml:"-"`
 	CommandDirs  []string `yaml:"-"`
 }
 
+// systemDir holds the settings for all users.
+var systemDir = "/etc/noa"
+
 // Dirs are the places noa reads settings from, the user's last.
 // NOA_CONFIG_DIR replaces the user's directory.
 func Dirs() []string {
-	dirs := []string{"/etc/noa"}
+	dirs := []string{systemDir}
 	if d := os.Getenv("NOA_CONFIG_DIR"); d != "" {
 		return append(dirs, d)
 	}
@@ -65,6 +72,9 @@ func Load(dirs []string) (*Config, error) {
 		dec.KnownFields(true)
 		if err := dec.Decode(c); err != nil && !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+		if d == systemDir && c.UseGHLogin {
+			return nil, fmt.Errorf("%s: use-gh-login is up to each user, so it only works in ~/.config/noa/config.yaml", file)
 		}
 		text, err := os.ReadFile(filepath.Join(d, "instructions.md"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {

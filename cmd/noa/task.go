@@ -110,7 +110,11 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 		a.Error("Fetching the updates failed: " + assist.Cause(err))
 		return prompt + "\n\n" + a.talk.Problem("Fetching the updates failed, so nothing was updated. Explain the user what is wrong and what they can do", err), nil
 	}
-	silent := unanswered(stale)
+	silent := unanswered(stale, a.session.UseGH)
+	local := ""
+	if len(stale.Changed) > 0 {
+		local = assist.Printable(strings.Join(stale.Changed, ", ")) + " stays as it is: its folder has changes that are not committed."
+	}
 	if moved == "" {
 		sources, err := a.session.Sources(inputs)
 		if err != nil {
@@ -132,6 +136,9 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 			}
 		})
 		a.Keep()
+		if local != "" {
+			a.Warn("\n" + local)
+		}
 		if silent != "" {
 			a.Warn("\n" + silent)
 			return "", errors.New("There may be updates that noa cannot see. Nothing was changed, try again later.")
@@ -139,6 +146,9 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 		a.Success("\nEverything is up to date. There is nothing to build or switch to.")
 		a.restart()
 		return "", nil
+	}
+	if local != "" {
+		a.Warn(local)
 	}
 	if silent != "" {
 		a.Warn(silent + "\nThey stay as they are.")
@@ -179,10 +189,14 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 }
 
 // unanswered explains why sources could not be checked, or is empty.
-func unanswered(s nix.Stale) string {
+func unanswered(s nix.Stale, gh bool) string {
 	var out []string
 	if len(s.Limited) > 0 {
-		out = append(out, "GitHub allows 60 requests per hour without signing in, and they are used up. Not checked:\n   "+strings.Join(s.Limited, "\n   "))
+		text := "GitHub allows only so many requests per hour, and they are used up. Not checked:\n   " + strings.Join(s.Limited, "\n   ")
+		if !gh {
+			text += "\nIf you use the gh program, noa can sign in to GitHub with its login, which allows many more.\nTo permit that, put this into ~/.config/noa/config.yaml: use-gh-login: true"
+		}
+		out = append(out, text)
 	}
 	if len(s.Silent) > 0 {
 		out = append(out, "No answer, because of the connection or a missing sign-in:\n   "+strings.Join(s.Silent, "\n   "))

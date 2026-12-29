@@ -32,3 +32,25 @@ func TestLoad(t *testing.T) {
 		t.Error(ps, err)
 	}
 }
+
+func TestOnlyTheUserCanAllowTheGHLogin(t *testing.T) {
+	system, user := t.TempDir(), t.TempDir()
+	defer func(d string) { systemDir = d }(systemDir)
+	systemDir = system
+	if c, err := Load([]string{system, user}); err != nil || c.UseGHLogin {
+		t.Fatalf("it must be off by default: %+v %v", c, err)
+	}
+	allow := func(dir string) {
+		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("use-gh-login: true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allow(user)
+	if c, err := Load([]string{system, user}); err != nil || !c.UseGHLogin {
+		t.Errorf("%+v %v", c, err)
+	}
+	allow(system)
+	if _, err := Load([]string{system, user}); err == nil {
+		t.Error("nobody can allow it for somebody else")
+	}
+}

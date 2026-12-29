@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/noa-nix/noa/internal/agent"
+	"github.com/noa-nix/noa/internal/nix"
 	"github.com/noa-nix/noa/internal/repo"
 )
 
@@ -239,5 +241,80 @@ func TestDownloadsMustNotCarrySecrets(t *testing.T) {
 	}
 	if hosts, err := s.directDownloads(drv(`("pw","` + token + `")`)); err != nil || hosts != nil {
 		t.Error("ordinary builds may use secrets:", hosts, err)
+	}
+}
+
+type envRunner func(env []string, line string) (string, error)
+
+func (r envRunner) Run(ctx context.Context, _ func(string), name string, args ...string) (string, error) {
+	return r(nix.Env(ctx), name+" "+strings.Join(args, " "))
+}
+
+func TestTheGHLoginIsOnlyUsedIfAllowed(t *testing.T) {
+	t.Setenv("NIX_CONFIG", "cores = 2")
+	for _, allowed := range []bool{false, true} {
+		s := session(t)
+		if err := os.WriteFile(filepath.Join(s.Copy.Dir, "flake.lock"), []byte(`{"root":"r","nodes":{"r":{}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s.UseGH = allowed
+		asked := false
+		s.Run = envRunner(func(env []string, line string) (string, error) {
+			all := strings.Join(env, " ")
+			switch {
+			case strings.HasPrefix(line, "gh "):
+				asked = true
+				return "tok\n", nil
+			case strings.Contains(line, "tok"):
+				t.Error("other users can see arguments: " + line)
+			case strings.HasPrefix(line, "nix flake update"):
+				if want := "NIX_CONFIG=cores = 2\nextra-access-tokens = github.com=tok"; allowed != (all == want) {
+					t.Errorf("allowed %t: %q", allowed, all)
+				}
+			case all != "":
+				t.Errorf("%s must not get %q", line, all)
+			}
+			return "", nil
+		})
+		if _, _, err := s.UpdateInputs(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = s.Check(t.Context())
+		if asked != allowed {
+			t.Errorf("allowed %t, but gh was asked: %t", allowed, asked)
+		}
+	}
+}
+
+type lineRunner func(onLine func(string), args []string) error
+
+func (r lineRunner) Run(_ context.Context, onLine func(string), _ string, args ...string) (string, error) {
+	return "", r(onLine, args)
+}
+
+// Nix throws the whole update away if one source is a folder with changes.
+func TestAFolderWithChangesDoesNotHideOtherUpdates(t *testing.T) {
+	s := session(t)
+	lock := func(rev string) []byte {
+		return []byte(`{"root":"r","nodes":{"r":{"inputs":{"app":"a","nixpkgs":"n"}},
+"a":{"original":{"type":"git","url":"file:///src/app"},"locked":{"rev":"1"}},"n":{"locked":{"rev":"` + rev + `"}}}}`)
+	}
+	file := filepath.Join(s.Copy.Dir, "flake.lock")
+	if err := os.WriteFile(file, lock("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.Run = lineRunner(func(onLine func(string), args []string) error {
+		if !slices.Contains(args, "--warn-dirty") {
+			t.Error("the user may have turned the warning off")
+		}
+		if slices.Contains(args, "nixpkgs") && !slices.Contains(args, "app") {
+			return os.WriteFile(file, lock("new"), 0o600)
+		}
+		onLine(`@nix {"action":"msg","level":1,"msg":"warning: not writing lock file of flake 'path:/x' because it has an unlocked input ('git+file:///src/app')"}`)
+		return nil
+	})
+	moved, stale, err := s.UpdateInputs(t.Context(), nil)
+	if err != nil || !strings.Contains(moved, "nixpkgs") || !slices.Equal(stale.Changed, []string{"app"}) {
+		t.Errorf("%q %+v %v", moved, stale, err)
 	}
 }
