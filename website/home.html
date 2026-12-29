@@ -42,7 +42,7 @@
     </div>
     <div class="term"><div class="bar"><b>/etc/nixos/flake.nix</b></div>
 <pre tabindex="0"><code>{
-<mark>  inputs.noa.url = "github:noa-nix/noa";</mark>
+<mark>  inputs.noa.url = "github:noa-nix/noa/release";</mark>
 
   outputs = { nixpkgs, <mark>noa,</mark> ... }: {
     nixosConfigurations.laptop = nixpkgs.lib.nixosSystem {

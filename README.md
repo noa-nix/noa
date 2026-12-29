@@ -21,14 +21,14 @@ noa is an independent community project. It is not affiliated with the NixOS Fou
 You can try noa without installing it. With `--dry-run` it changes nothing:
 
 ```bash
-nix run github:noa-nix/noa -- --dry-run "which programs do I have for editing photos?"
+nix run github:noa-nix/noa/release -- --dry-run "which programs do I have for editing photos?"
 ```
 
 If your configuration has no `flake.nix` yet, noa [sets that up for you](./docs/installation.md#from-a-new-nixos). Otherwise add it to the `flake.nix` of your configuration:
 
 ```nix
 {
-  inputs.noa.url = "github:noa-nix/noa";
+  inputs.noa.url = "github:noa-nix/noa/release";
 
   outputs = { nixpkgs, noa, ... }: {
     nixosConfigurations.<host-name> = nixpkgs.lib.nixosSystem {

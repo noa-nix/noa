@@ -360,12 +360,21 @@ func (s *Session) collectSecrets() error {
 	return nil
 }
 
-var credential = regexp.MustCompile(`(?i)\b(password|passwd|token|secret|api[_-]?key|authorization:? bearer|authorization:? basic)(["']?\s*[=: ]\s*["']?)([^\s"',;]{6,})`)
+// credentials are what follows such a word. Without a sign in between it is
+// often just a sentence, so it then has to contain a digit.
+var credentials = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\b(authorization:? (?:bearer|basic)\s+)[^\s"',;]{6,}`),
+	regexp.MustCompile(`(?i)\b((?:password|passwd|token|secret|api[_-]?key)["']?\s*[=:]\s*["']?)[^\s"',;]{6,}`),
+	regexp.MustCompile(`(?i)\b((?:password|passwd|token|secret|api[_-]?key)\s+["']?)(?:[^\s"',;\d]{5,}\d|[^\s"',;\d]{0,4}\d[^\s"',;]{5})[^\s"',;]*`),
+}
 
 // redact removes known secrets and things that look like credentials.
 func (s *Session) redact(text string) string {
 	for _, w := range s.secrets {
 		text = strings.ReplaceAll(text, w, "[hidden]")
 	}
-	return credential.ReplaceAllString(text, "$1$2[hidden]")
+	for _, c := range credentials {
+		text = c.ReplaceAllString(text, "${1}[hidden]")
+	}
+	return text
 }

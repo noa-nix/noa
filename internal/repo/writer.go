@@ -27,7 +27,7 @@ type Writer struct {
 }
 
 type order struct {
-	Do          string // init, forget, commit or undo
+	Do          string // init, forget, commit, undo or pushed
 	Root        string
 	Name, Email string              `json:",omitempty"`
 	Files       []string            `json:",omitempty"`
@@ -152,8 +152,36 @@ func (o *order) carryOut() (*saved, error) {
 		return c.commit(o.Changes, o.Message, author)
 	case o.Do == "undo" && o.Undo != nil:
 		return nil, r.undo(o.Undo)
+	case o.Do == "pushed":
+		return nil, r.pushed(o.Head)
 	}
 	return nil, errors.New("unknown order " + o.Do)
+}
+
+// Pushed notes in a repository of root that the current commit was pushed. Git
+// runs as the user then and cannot do it. Elsewhere it already has.
+func (w Writer) Pushed(r *Repo) error {
+	if root, err := NeedsRoot(r.Root); err != nil || !root {
+		return err
+	}
+	ref, err := r.git.Head()
+	if err != nil {
+		return err
+	}
+	_, err = w.do(&order{Do: "pushed", Root: r.Root, Head: ref.Hash()})
+	return err
+}
+
+func (r *Repo) pushed(head plumbing.Hash) error {
+	ref, err := r.git.Head()
+	if err != nil {
+		return err
+	}
+	there, err := r.upstream(ref.Name())
+	if err != nil || there == "" {
+		return err
+	}
+	return r.git.Storer.SetReference(plumbing.NewHashReference(there, head))
 }
 
 // inside makes sure that a path does not lead out of root, not by a link either.

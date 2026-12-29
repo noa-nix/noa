@@ -6,9 +6,9 @@
   dbus,
   gitMinimal,
 }:
-buildGoModule {
+buildGoModule (final: {
   pname = "noa";
-  version = "0.1.0-dev";
+  version = "0.1.0";
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -20,7 +20,7 @@ buildGoModule {
   };
   vendorHash = "sha256-0iWRkuMowWpXvZdc386wbUNwa87vzYjwlKYBuOCH4xc=";
   env.CGO_ENABLED = 0;
-  ldflags = [ "-X main.version=0.1.0-dev" ];
+  ldflags = [ "-X main.version=${final.version}" ];
   nativeBuildInputs = [ makeWrapper ];
   nativeCheckInputs = [
     bubblewrap
@@ -36,4 +36,4 @@ buildGoModule {
     mainProgram = "noa";
     platforms = lib.platforms.linux;
   };
-}
+})

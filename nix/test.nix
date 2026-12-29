@@ -291,6 +291,23 @@ testers.runNixOSTest {
             assert machine.succeed("find /home/alice/config ! -user root") == ""
             machine.succeed("git -C /home/alice/config log -1 --format=%an | grep Alice")
 
+        with subtest("it is pushed as the user"):
+            machine.succeed("""
+              cd /home/alice && git init -q --bare remote
+              cd config && git remote add origin /home/alice/remote && git push -qu origin HEAD
+              chown -R alice:users ../remote && rm /etc/gitconfig
+            """)
+            alice("mkdir -p .config/noa && echo 'push: true' > .config/noa/config.yaml")
+            out = noa("host.nix := good", "y", "correct-horse")
+            assert "Done. It is active" in out and "only on this computer" not in out, out
+            head = machine.succeed("git -C /home/alice/config rev-parse HEAD")
+            assert alice("git -C remote rev-parse HEAD") == head
+            assert machine.succeed("git -C /home/alice/config rev-parse @{u}") == head
+            assert machine.succeed("find /home/alice/config ! -user root") == ""
+            assert machine.succeed("find /home/alice/remote ! -user alice") == ""
+            alice("rm .config/noa/config.yaml")
+            machine.succeed("git config --system safe.directory '*'")
+
         with subtest("root takes a failed change back, too"):
             before = state()
             out = noa("host.nix := bad", "y", "correct-horse")
@@ -300,9 +317,9 @@ testers.runNixOSTest {
 
         with subtest("noa puts a flake without Git under Git"):
             machine.succeed("cd /home/alice/config && rm -r .git .gitattributes")
-            out = noa("host.nix := good", "S", "correct-horse", "y")
-            assert "Done. It is active" in out, out
-            machine.succeed("grep good /etc/marker")
+            out = noa("host.nix := warn", "S", "correct-horse", "y")
+            assert "It is active, but something did not start" in out, out
+            machine.succeed("grep warn /etc/marker")
             assert commits() == 2
             assert machine.succeed("find /home/alice/config ! -user root") == ""
     '';

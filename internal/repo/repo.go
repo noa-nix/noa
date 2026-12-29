@@ -134,15 +134,11 @@ func (r *Repo) State() (changed []string, ahead int, err error) {
 		changed = append(changed, f) // deleted
 	}
 
-	cfg, err := r.git.Config()
-	if err != nil {
-		return nil, 0, err
+	name, err := r.upstream(ref.Name())
+	if err != nil || name == "" {
+		return changed, 0, err
 	}
-	branch := cfg.Branches[ref.Name().Short()]
-	if branch == nil || branch.Remote == "" {
-		return changed, 0, nil
-	}
-	there, err := r.git.Reference(plumbing.NewRemoteReferenceName(branch.Remote, branch.Merge.Short()), true)
+	there, err := r.git.Reference(name, true)
 	if err != nil {
 		return changed, 0, nil // never pushed or fetched
 	}
@@ -165,6 +161,20 @@ func (r *Repo) State() (changed []string, ahead int, err error) {
 		return nil
 	})
 	return changed, ahead, err
+}
+
+// upstream returns what Git knows of the remote branch, or nothing if the
+// branch has none.
+func (r *Repo) upstream(branch plumbing.ReferenceName) (plumbing.ReferenceName, error) {
+	cfg, err := r.git.Config()
+	if err != nil {
+		return "", err
+	}
+	b := cfg.Branches[branch.Short()]
+	if b == nil || b.Remote == "" {
+		return "", nil
+	}
+	return plumbing.NewRemoteReferenceName(b.Remote, b.Merge.Short()), nil
 }
 
 // Files lists the tracked files, relative to the root.

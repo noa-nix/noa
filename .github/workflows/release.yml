@@ -1,0 +1,40 @@
+# A tag such as v0.1.0 becomes a release once all checks pass. Then the branch
+# "release", which users follow, moves to it.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency: release
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the versions and collect the notes
+        run: |
+          grep -qF "version = \"${TAG#v}\";" nix/package.nix
+          awk -v v="## ${TAG#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          grep -q . notes.md
+      - name: Move the branch, but never backwards
+        run: |
+          sha=$(git rev-parse HEAD)
+          if gh api "repos/$REPO/git/ref/heads/release" > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$REPO/git/refs/heads/release" -f sha="$sha" -F force=false
+          else
+            gh api "repos/$REPO/git/refs" -f ref=refs/heads/release -f sha="$sha"
+          fi
+      - run: gh release create "$TAG" --repo "$REPO" --verify-tag --title "noa ${TAG#v}" --notes-file notes.md

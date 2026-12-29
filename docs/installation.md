@@ -43,7 +43,7 @@ claude
 Flakes are switched off in a new NixOS, so the first command has to allow them:
 
 ```bash
-nix --extra-experimental-features "nix-command flakes" run github:noa-nix/noa -- "install htop"
+nix --extra-experimental-features "nix-command flakes" run github:noa-nix/noa/release -- "install htop"
 ```
 
 noa sees that your configuration has no flake yet and offers to change that. If you agree, it does the following:
@@ -82,14 +82,14 @@ A few things are different with a flake:
 You can try noa without installing it. With `--dry-run` it changes nothing:
 
 ```bash
-nix run github:noa-nix/noa -- --dry-run "which programs do I have for editing photos?"
+nix run github:noa-nix/noa/release -- --dry-run "which programs do I have for editing photos?"
 ```
 
 To install it, add it to your `flake.nix`:
 
 ```nix
 {
-  inputs.noa.url = "github:noa-nix/noa";
+  inputs.noa.url = "github:noa-nix/noa/release";
 
   outputs = { nixpkgs, noa, ... }: {
     nixosConfigurations.<host-name> = nixpkgs.lib.nixosSystem {
@@ -109,6 +109,16 @@ sudo nixos-rebuild switch --flake /etc/nixos#<host-name>
 ```
 
 For requests in plain language noa needs an AI service, by default an installed and signed-in Claude Code.
+
+## Versions
+
+The branch `release` always holds the latest version that passed all tests, and `noa update` moves you to the next one. What changed is in the [list of versions](https://github.com/noa-nix/noa/releases). You can choose something else in your `flake.nix`:
+
+| Address | What you get |
+| --- | --- |
+| `github:noa-nix/noa/release` | The latest version. Recommended |
+| `github:noa-nix/noa/v0.1.0` | Exactly this version |
+| `github:noa-nix/noa` | The current state of development, which may not work |
 
 ## Where Your Configuration Is
 

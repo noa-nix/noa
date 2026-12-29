@@ -465,3 +465,22 @@ func TestOnlyTheChosenInputsAreFetched(t *testing.T) {
 		t.Errorf("%s %v", out, err)
 	}
 }
+
+func TestOnlyCredentialsAreHidden(t *testing.T) {
+	s := &Session{}
+	for text, want := range map[string]string{
+		"If your password contains `y`, a token expires or the secret service fails": "",
+		`password = "abcdef"`:             `password = "[hidden]"`,
+		"api_key:abcdef":                  "api_key:[hidden]",
+		"login with password hunter22 ok": "login with password [hidden] ok",
+		"the password token=abcdef":       "the password token=[hidden]",
+		"Authorization: Bearer abcdefgh":  "Authorization: Bearer [hidden]",
+	} {
+		if want == "" {
+			want = text
+		}
+		if got := s.redact(text); got != want {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+}

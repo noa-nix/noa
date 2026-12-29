@@ -23,7 +23,7 @@ var numbered = regexp.MustCompile(`^\d\d\.\d\d`)
 type input struct{ name, url, follows string }
 
 // itself is not tied to the nixpkgs of the user, which may be too old for it.
-var itself = input{name: "noa", url: "github:noa-nix/noa"}
+var itself = input{name: "noa", url: "github:noa-nix/noa/release"}
 
 // inputsFor translates the channels in the configuration into flake inputs.
 // It also returns the names it does not know.

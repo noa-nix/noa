@@ -798,13 +798,21 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 		return errors.New("activating failed, the change was taken back")
 	}
 	if unpushed != nil {
-		root := a.session.Repo.Root
 		a.Warn("Your change is saved, but only on this computer, because pushing it did not work:\n" +
-			assist.Printable(tail(unpushed.Error(), 6)) + "\nTo push it yourself: git -C " + root + " push")
+			assist.Printable(tail(unpushed.Error(), 6)) + "\nTo push it yourself: git " + strings.Join(pushArgs(a.session.Repo.Root), " "))
 	}
 	a.restart()
 	a.Note("To go back to the previous system: noa rollback")
 	return nil
+}
+
+// pushArgs are for git, which otherwise refuses a repository of another user.
+func pushArgs(root string) []string {
+	args := []string{"-C", root, "push"}
+	if theirs, err := repo.NeedsRoot(root); err == nil && theirs {
+		args = append([]string{"-c", "safe.directory=" + root}, args...)
+	}
+	return args
 }
 
 // pushTo runs git push, which knows the keys and the settings of the user.
@@ -813,8 +821,14 @@ func (a *app) pushTo(ctx context.Context, p *plan, s *ui.Stage) error {
 	// Long enough to approve the use of a key
 	ctx, stop := context.WithTimeout(ctx, 2*time.Minute)
 	defer stop()
-	_, err := nix.Exec{}.Run(ctx, nil, "git", "-C", a.session.Repo.Root, "push")
+	_, err := nix.Exec{}.Run(ctx, nil, "git", pushArgs(a.session.Repo.Root)...)
+	var said *nix.Error
 	switch {
+	case err == nil:
+		// Only the start screen needs this, so it is no reason to complain
+		_ = a.writer(ctx).Pushed(a.session.Repo)
+	case errors.As(err, &said) && strings.TrimSpace(said.Stderr) != "":
+		err = errors.New(strings.TrimSpace(said.Stderr))
 	case errors.Is(err, context.DeadlineExceeded):
 		err = errors.New("there was no answer for two minutes")
 	case errors.Is(err, context.Canceled):
