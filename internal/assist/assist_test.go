@@ -406,3 +406,33 @@ type ownRunner func(onLine func(string), line string) (string, error)
 func (r ownRunner) Run(_ context.Context, onLine func(string), name string, args ...string) (string, error) {
 	return r(onLine, name+" "+strings.Join(args, " "))
 }
+
+func TestTheListOfSettingsIsMadeOnce(t *testing.T) {
+	out := t.TempDir()
+	dir := filepath.Join(out, "share/doc/nixos")
+	list := `{"nix.gc.automatic":{"type":"boolean","description":"Clean up automatically.","default":{"text":"false"}}}`
+	if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, "options.json"), []byte(list), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	cache, builds := t.TempDir(), 0
+	search := func(lock string) string {
+		s := session(t)
+		s.Cache = cache
+		s.Run = runner(func(string) (string, error) { builds++; return out, nil })
+		if err := os.WriteFile(filepath.Join(s.base, "flake.lock"), []byte(lock), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.searchOptions(context.Background(), map[string]string{"query": "nix.gc.automatic"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := search("one")
+	if second := search("one"); second != first || builds != 1 || !strings.Contains(first, "Clean up") {
+		t.Errorf("%d builds, %q, %q", builds, first, second)
+	}
+	if search("two"); builds != 2 {
+		t.Errorf("%d builds after an update", builds)
+	}
+}

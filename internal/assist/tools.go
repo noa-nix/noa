@@ -215,46 +215,63 @@ type pkg struct {
 
 // packages returns the package index. Building it takes most of a minute, so
 // it is kept until the inputs change.
-func (s *Session) packages(ctx context.Context) ([]pkg, error) {
-	if s.index != nil {
-		return s.index, nil
-	}
+// kept reads a list that belongs to the versions in flake.lock from the cache,
+// or makes it, which takes a while.
+func kept[T any](s *Session, name, what string, make func() (T, error)) (T, error) {
+	var list T
 	lock, err := os.ReadFile(filepath.Join(s.base, "flake.lock"))
 	if err != nil {
-		return nil, err
+		return list, err
 	}
-	file := filepath.Join(s.Cache, fmt.Sprintf("packages-%x.json", sha256.Sum256(lock)))
-	if data, err := os.ReadFile(file); err == nil && json.Unmarshal(data, &s.index) == nil {
-		return s.index, nil
+	file := filepath.Join(s.Cache, fmt.Sprintf("%s-%x.json", name, sha256.Sum256(lock)))
+	if data, err := os.ReadFile(file); err == nil && json.Unmarshal(data, &list) == nil {
+		return list, nil
 	}
-	s.Notify("Listing all available programs (once after each update)")
-	out, err := s.Run.Run(ctx, nil, "nix", "search", "--json", "--inputs-from", "path:"+s.base, "nixpkgs", "^")
+	s.Notify("Listing all available " + what + " (once after each update)")
+	if list, err = make(); err != nil {
+		return list, err
+	}
+	data, err := json.Marshal(list)
 	if err != nil {
-		return nil, err
+		return list, err
 	}
-	raw := map[string]pkg{}
-	if err := json.Unmarshal([]byte(out), &raw); err != nil {
-		return nil, err
-	}
-	for attr, p := range raw {
-		if parts := strings.SplitN(attr, ".", 3); len(parts) == 3 {
-			p.Attr = parts[2]
-			s.index = append(s.index, p)
-		}
-	}
-	slices.SortFunc(s.index, func(a, b pkg) int { return strings.Compare(a.Attr, b.Attr) })
-	data, err := json.Marshal(s.index)
-	if err != nil {
-		return nil, err
-	}
-	old, _ := filepath.Glob(filepath.Join(s.Cache, "packages-*.json"))
+	old, _ := filepath.Glob(filepath.Join(s.Cache, name+"-*.json"))
 	if err := errors.Join(os.MkdirAll(s.Cache, 0o700), os.WriteFile(file, data, 0o600)); err != nil {
-		return s.index, nil // only the next search is slower
+		return list, nil // only the next search is slower
 	}
 	for _, f := range old {
 		_ = os.Remove(f)
 	}
-	return s.index, nil
+	return list, nil
+}
+
+func (s *Session) packages(ctx context.Context) ([]pkg, error) {
+	if s.index != nil {
+		return s.index, nil
+	}
+	index, err := kept(s, "packages", "programs", func() ([]pkg, error) {
+		out, err := s.Run.Run(ctx, nil, "nix", "search", "--json", "--inputs-from", "path:"+s.base, "nixpkgs", "^")
+		if err != nil {
+			return nil, err
+		}
+		raw := map[string]pkg{}
+		if err := json.Unmarshal([]byte(out), &raw); err != nil {
+			return nil, err
+		}
+		var index []pkg
+		for attr, p := range raw {
+			if parts := strings.SplitN(attr, ".", 3); len(parts) == 3 {
+				p.Attr = parts[2]
+				index = append(index, p)
+			}
+		}
+		slices.SortFunc(index, func(a, b pkg) int { return strings.Compare(a.Attr, b.Attr) })
+		return index, nil
+	})
+	if err == nil {
+		s.index = index
+	}
+	return index, err
 }
 
 // rank scores a match, lower is better; -1 means no match.
@@ -327,17 +344,24 @@ type option struct {
 func (s *Session) searchOptions(ctx context.Context, a map[string]string) (string, error) {
 	s.Notify("Searching settings: " + a["query"])
 	if s.options == nil {
-		out, err := s.Run.Run(ctx, nil, "nix", "build", "--no-link", "--print-out-paths", "--no-write-lock-file", s.attr(s.base, "system.build.manual.optionsJSON"))
+		options, err := kept(s, "options", "settings", func() (map[string]option, error) {
+			out, err := s.Run.Run(ctx, nil, "nix", "build", "--no-link", "--print-out-paths", "--no-write-lock-file", s.attr(s.base, "system.build.manual.optionsJSON"))
+			if err != nil {
+				return nil, err
+			}
+			data, err := os.ReadFile(filepath.Join(strings.TrimSpace(out), "share/doc/nixos/options.json"))
+			if err != nil {
+				return nil, err
+			}
+			all := map[string]option{}
+			err = json.Unmarshal(data, &all)
+			return all, err
+		})
 		if err != nil {
 			return "", err
 		}
-		data, err := os.ReadFile(filepath.Join(strings.TrimSpace(out), "share/doc/nixos/options.json"))
-		if err != nil {
-			return "", err
-		}
-		if err := json.Unmarshal(data, &s.options); err != nil {
-			return "", err
-		}
+		s.options = options
+		s.Notify("Searching settings: " + a["query"])
 	}
 	if o, ok := s.options[strings.TrimSpace(a["query"])]; ok {
 		return fmt.Sprintf("%s\ntype: %s\ndefault: %s\nexample: %s\n%s", a["query"], o.Type, o.Default, o.Example, o.Description), nil
