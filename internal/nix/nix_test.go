@@ -1,0 +1,135 @@
+package nix
+
+import (
+	"context"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const h = "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-"
+
+func TestSplitName(t *testing.T) {
+	for in, want := range map[string][2]string{
+		"kargo-1.12.10":                {"kargo", "1.12.10"},
+		"openvpn3-indicator-1.1.0":     {"openvpn3-indicator", "1.1.0"},
+		"curl-8.24.0-bin":              {"curl", "8.24.0"},
+		"linux-firmware-20261224-zstd": {"linux-firmware", "20261224"},
+		"python3.14-requests-2.3":      {"python3.14-requests", "2.3"},
+		"unit-sshd.service":            {"unit-sshd.service", ""},
+		"etc-99-local.conf":            {"etc-99-local.conf", ""},
+		"system-path":                  {"system-path", ""},
+		"foo-1.0-unstable-2026-01-02":  {"foo", "1.0-unstable-2026-01-02"},
+	} {
+		if p, v := SplitName(in); p != want[0] || v != want[1] {
+			t.Errorf("SplitName(%q) = %q, %q", in, p, v)
+		}
+	}
+}
+
+func TestCompareVersions(t *testing.T) {
+	for _, c := range []struct{ lo, hi string }{
+		{"3.9", "3.10"}, {"2.12", "2.12.2"}, {"1.13.0-rc.1", "1.13.0"}, {"1.12.10", "1.13.0-rc.1"},
+		{"20261124", "20261224"}, {"1.9", "2.0.0-alpha.1"},
+	} {
+		if CompareVersions(c.lo, c.hi) >= 0 || CompareVersions(c.hi, c.lo) <= 0 || CompareVersions(c.lo, c.lo) != 0 {
+			t.Errorf("want %s < %s", c.lo, c.hi)
+		}
+	}
+}
+
+func TestCompare(t *testing.T) {
+	old := []string{h + "libcerf-3.9", h + "curl-8.0", h + "curl-8.0-bin", h + "glibc-2.44", h + "app-1.0", h + "nixos-system-box-26.05"}
+	next := []string{h + "libcerf-3.10", h + "curl-8.0", h + "glibc-2.44", h + "app-1.1", h + "gcc-16", h + "nixos-system-box-26.11"}
+	want := []Change{{"app", "1.0", "1.1", true}, {"libcerf", "3.9", "3.10", false}}
+	if got := Compare(old, next, []string{h + "app-1.0"}, false); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v", got)
+	}
+	// A partial list must not report an older build dependency as a downgrade
+	if got := Compare([]string{h + "go-1.27"}, []string{h + "go-1.24.drv"}, nil, true); len(got) != 0 {
+		t.Errorf("downgrade from partial list: %+v", got)
+	}
+}
+
+func TestParsePlan(t *testing.T) {
+	p := ParsePlan(`warning: Git tree is dirty
+these 2 derivations will be built:
+  ` + h + `a-1.drv
+  ` + h + `b-1.drv
+these 1 paths will be fetched (1.5 GiB download, 6.0 GiB unpacked):
+  ` + h + `c-1
+`)
+	if len(p.Build) != 2 || len(p.Fetch) != 1 || p.Download != 3<<29 {
+		t.Errorf("got %+v", p)
+	}
+	if p := ParsePlan("this path will be fetched (12.0 KiB download, 1 MiB unpacked):\n  " + h + "c-1\n"); p.Download != 12<<10 || len(p.Fetch) != 1 {
+		t.Errorf("singular form: %+v", p)
+	}
+}
+
+func TestTracker(t *testing.T) {
+	tr := NewTracker()
+	for l := range strings.Lines(`@nix {"action":"start","id":1,"type":104}
+@nix {"action":"start","id":2,"type":103}
+@nix {"action":"start","id":3,"type":105,"fields":["` + h + `x-1.2.drv","",1,1]}
+@nix {"action":"start","id":4,"type":100,"fields":["` + h + `y-3","https://c","local"]}
+@nix {"action":"start","id":5,"type":101,"fields":["https://c/nar/abc.nar.xz"]}
+@nix {"action":"start","id":6,"type":101,"fields":["https://c/abc.narinfo"]}
+@nix {"action":"result","id":5,"type":105,"fields":[100,400,0,0]}
+@nix {"action":"result","id":1,"type":105,"fields":[7,9,1,0]}
+@nix {"action":"result","id":3,"type":101,"fields":["\u001b[31mboom\u001b[0m"]}
+not json
+`) {
+		tr.Line(strings.TrimRight(l, "\n"))
+	}
+	p := tr.Snapshot()
+	if p.Built != 7 || p.Bytes != 100 || len(p.Active) != 2 {
+		t.Fatalf("got %+v", p)
+	}
+	tr.Line(`@nix {"action":"stop","id":5}`)
+	if got := tr.Snapshot().Bytes; got != 100 {
+		t.Errorf("finished downloads must still count, got %d", got)
+	}
+	tr.Line(`@nix {"action":"msg","level":0,"msg":"error: Cannot build '` + h + `x-1.2.drv'.\n       Reason: builder failed with exit code 3."}`)
+	tr.Line(`@nix {"action":"msg","level":0,"msg":"error: Cannot build '` + h + `top-1.drv'.\n       Reason: 1 dependency failed.\n"}`)
+	if len(tr.Failures) != 1 || tr.Failures[0].Log[0] != "boom" {
+		t.Errorf("failures: %+v", tr.Failures)
+	}
+	tr.Line(`@nix {"action":"msg","level":0,"msg":"error: hash mismatch in fixed-output derivation '` + h + `x-go-modules.drv':\n  specified: sha256-AAA=\n     got:    sha256-BBB="}`)
+	if f := tr.Failures[len(tr.Failures)-1]; f.Hash == nil || f.Hash.Got != "sha256-BBB=" {
+		t.Errorf("mismatch: %+v", f)
+	}
+}
+
+func TestCompareLocks(t *testing.T) {
+	lock := func(rev string, at string) []byte {
+		return []byte(`{"root":"root","nodes":{"root":{"inputs":{"nixpkgs":"n","hm":"h","f":["nixpkgs"]}},
+"n":{"locked":{"rev":"` + rev + `","lastModified":` + at + `}},"h":{"locked":{"rev":"same","lastModified":1}}}}`)
+	}
+	c, total, err := CompareLocks(lock("a", "0"), lock("b", "345600"))
+	if err != nil || total != 2 || len(c) != 1 || c[0].String() != "nixpkgs +4 days" {
+		t.Errorf("got %v %d %v", c, total, err)
+	}
+}
+
+func TestExecReportsStderrAndCancels(t *testing.T) {
+	var lines []string
+	_, err := Exec{}.Run(t.Context(), func(l string) { lines = append(lines, l) }, "sh", "-c", "echo one >&2; echo two >&2; exit 4")
+	if err == nil || !strings.Contains(err.Error(), "two") || len(lines) != 2 {
+		t.Errorf("err %v lines %v", err, lines)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	marker := t.TempDir() + "/started"
+	go func() {
+		for {
+			if _, err := os.Stat(marker); err == nil {
+				cancel()
+				return
+			}
+		}
+	}()
+	if _, err := (Exec{}).Run(ctx, nil, "sh", "-c", "touch "+marker+"; sleep 30"); err != context.Canceled {
+		t.Errorf("cancel: %v", err)
+	}
+}

@@ -1,0 +1,445 @@
+// Package repo reads the configuration repository, works on a private copy of
+// it, and commits exactly the files noa changed.
+//
+// go-git does not run clean/smudge filters. Adding a git-crypt file with it
+// would commit the plaintext, so files with a filter are never written here.
+package repo
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/go-git/go-billy/v5/osfs"
+	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/config"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/format/gitattributes"
+	"github.com/go-git/go-git/v5/plumbing/format/index"
+	"github.com/go-git/go-git/v5/plumbing/object"
+)
+
+// Repo is the user's configuration repository.
+type Repo struct {
+	Root  string
+	git   *git.Repository
+	attrs gitattributes.Matcher
+}
+
+// Open opens the repository at root.
+func Open(root string) (*Repo, error) {
+	g, err := git.PlainOpen(root)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not a Git repository: %w", root, err)
+	}
+	patterns, err := gitattributes.ReadPatterns(osfs.New(root), nil)
+	if err != nil {
+		return nil, fmt.Errorf("reading .gitattributes: %w", err)
+	}
+	return &Repo{Root: root, git: g, attrs: gitattributes.NewMatcher(patterns)}, nil
+}
+
+// Protected reports whether Git stores the file differently from what is on
+// disk, as git-crypt does. noa neither shows nor changes such files.
+func (r *Repo) Protected(path string) bool {
+	m, ok := r.attrs.Match(strings.Split(path, "/"), []string{"filter"})
+	return ok && m["filter"] != nil && !m["filter"].IsUnset() && !m["filter"].IsUnspecified()
+}
+
+// Files lists the tracked files, relative to the root.
+func (r *Repo) Files() ([]string, error) {
+	idx, err := r.git.Storer.Index()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range idx.Entries {
+		if e.Mode == filemode.Submodule {
+			return nil, fmt.Errorf("%s is a Git submodule, which noa does not support yet", e.Name)
+		}
+		out = append(out, e.Name)
+	}
+	return out, nil
+}
+
+// Copy is a private working copy with the state it was taken from.
+type Copy struct {
+	Dir  string
+	repo *Repo
+	head plumbing.Hash
+	sums map[string][32]byte
+}
+
+// Copy puts all tracked files, with uncommitted edits, into dir.
+func (r *Repo) Copy(dir string) (*Copy, error) {
+	files, err := r.Files()
+	if err != nil {
+		return nil, err
+	}
+	head, err := r.git.Head()
+	if err != nil {
+		return nil, fmt.Errorf("the repository has no commit yet: %w", err)
+	}
+	c := &Copy{Dir: dir, repo: r, head: head.Hash(), sums: map[string][32]byte{}}
+	for _, f := range files {
+		src, dst := filepath.Join(r.Root, f), filepath.Join(dir, f)
+		info, err := os.Lstat(src)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // deleted but not committed yet
+		} else if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(src)
+			if err != nil {
+				return nil, err
+			}
+			if err := os.Symlink(target, dst); err != nil {
+				return nil, err
+			}
+			c.sums[f] = sha256.Sum256([]byte(target))
+			continue
+		}
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(dst, data, info.Mode().Perm()|0o600); err != nil {
+			return nil, err
+		}
+		c.sums[f] = sha256.Sum256(data)
+	}
+	return c, nil
+}
+
+// Change is one file that differs between the copy and its origin. A nil
+// After means the file was deleted.
+type Change struct {
+	Path          string
+	Before, After []byte
+}
+
+// Changes lists what was changed in the copy, sorted by path.
+func (c *Copy) Changes() ([]Change, error) {
+	var out []Change
+	seen := map[string]bool{}
+	err := filepath.WalkDir(c.Dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		rel, err := filepath.Rel(c.Dir, p)
+		if err != nil {
+			return err
+		}
+		seen[rel] = true
+		after, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		sum, known := c.sums[rel]
+		if known && sum == sha256.Sum256(after) {
+			return nil
+		}
+		var before []byte
+		if known {
+			if before, err = os.ReadFile(filepath.Join(c.repo.Root, rel)); err != nil {
+				return err
+			}
+		}
+		out = append(out, Change{rel, before, after})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for f := range c.sums {
+		if _, err := os.Lstat(filepath.Join(c.Dir, f)); seen[f] || err == nil {
+			continue
+		}
+		before, err := os.ReadFile(filepath.Join(c.repo.Root, f))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Change{Path: f, Before: before})
+	}
+	slices.SortFunc(out, func(a, b Change) int { return strings.Compare(a.Path, b.Path) })
+	return out, nil
+}
+
+// ErrMoved means the repository changed after it was copied.
+var ErrMoved = errors.New("your configuration changed in the meantime")
+
+func (c *Copy) unchanged() error {
+	head, err := c.repo.git.Head()
+	if err != nil {
+		return err
+	}
+	if head.Hash() != c.head {
+		return ErrMoved
+	}
+	files, err := c.repo.Files()
+	if err != nil {
+		return err
+	}
+	present := 0
+	for _, f := range files {
+		p := filepath.Join(c.repo.Root, f)
+		var data []byte
+		info, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			data = []byte(target)
+		} else if data, err = os.ReadFile(p); err != nil {
+			return err
+		}
+		if c.sums[f] != sha256.Sum256(data) {
+			return ErrMoved
+		}
+		present++
+	}
+	if present != len(c.sums) {
+		return ErrMoved
+	}
+	return nil
+}
+
+// Commit is a commit made by noa that can still be taken back.
+type Commit struct {
+	ID       string
+	hash     plumbing.Hash
+	parent   plumbing.Hash
+	branch   plumbing.ReferenceName
+	changes  []Change
+	repo     *Repo
+	oldIndex *index.Index
+}
+
+// Commit writes the changes to the repository and commits them alone. Other
+// uncommitted or staged work of the user stays as it is.
+func (c *Copy) Commit(changes []Change, message string) (*Commit, error) {
+	r := c.repo
+	if _, err := os.Stat(filepath.Join(r.Root, ".git", "index.lock")); err == nil {
+		return nil, errors.New("another Git command is running in the repository")
+	}
+	if err := c.unchanged(); err != nil {
+		return nil, err
+	}
+	head, err := r.git.Head()
+	if err != nil {
+		return nil, err
+	}
+	if !head.Name().IsBranch() {
+		return nil, errors.New("the repository is not on a branch")
+	}
+	parent, err := r.git.CommitObject(head.Hash())
+	if err != nil {
+		return nil, err
+	}
+	for _, ch := range changes {
+		if r.Protected(ch.Path) {
+			return nil, fmt.Errorf("%s is encrypted in Git, noa does not change it", ch.Path)
+		}
+		// The commit must not swallow edits the user has not committed
+		if committed, err := parent.File(ch.Path); err == nil {
+			s, err := committed.Contents()
+			if err != nil {
+				return nil, err
+			}
+			if s != string(ch.Before) {
+				return nil, fmt.Errorf("%s has changes you have not committed yet; commit them first", ch.Path)
+			}
+		} else if ch.Before != nil {
+			return nil, fmt.Errorf("%s is new and not committed yet; commit it first", ch.Path)
+		}
+	}
+	author, err := r.author()
+	if err != nil {
+		return nil, err
+	}
+
+	idx, err := r.git.Storer.Index()
+	if err != nil {
+		return nil, err
+	}
+	old := *idx
+	old.Entries = slices.Clone(idx.Entries)
+	res := &Commit{parent: head.Hash(), branch: head.Name(), changes: changes, repo: r, oldIndex: &old}
+
+	tree := parent.TreeHash
+	for _, ch := range changes {
+		var blob plumbing.Hash
+		mode := filemode.Regular
+		if ch.After != nil {
+			if blob, err = r.store(plumbing.BlobObject, ch.After); err != nil {
+				return nil, err
+			}
+			if f, err := parent.File(ch.Path); err == nil {
+				mode = f.Mode
+			}
+		}
+		if tree, err = r.replace(tree, strings.Split(ch.Path, "/"), blob, mode); err != nil {
+			return nil, err
+		}
+		setEntry(idx, ch, blob, mode)
+	}
+	commit := &object.Commit{Author: *author, Committer: *author, Message: message, TreeHash: tree, ParentHashes: []plumbing.Hash{head.Hash()}}
+	obj := r.git.Storer.NewEncodedObject()
+	if err := commit.Encode(obj); err != nil {
+		return nil, err
+	}
+	if res.hash, err = r.git.Storer.SetEncodedObject(obj); err != nil {
+		return nil, err
+	}
+	res.ID = res.hash.String()[:7]
+
+	if err := r.write(changes, false); err != nil {
+		return nil, errors.Join(err, r.write(changes, true))
+	}
+	if err := r.git.Storer.SetIndex(idx); err != nil {
+		return nil, errors.Join(err, r.write(changes, true))
+	}
+	ref := plumbing.NewHashReference(head.Name(), res.hash)
+	if err := r.git.Storer.CheckAndSetReference(ref, head); err != nil {
+		return nil, errors.Join(err, res.restore())
+	}
+	return res, nil
+}
+
+// Undo takes the commit back, unless the user has moved on since.
+func (c *Commit) Undo() error {
+	ref := plumbing.NewHashReference(c.branch, c.parent)
+	if err := c.repo.git.Storer.CheckAndSetReference(ref, plumbing.NewHashReference(c.branch, c.hash)); err != nil {
+		return err
+	}
+	return c.restore()
+}
+
+func (c *Commit) restore() error {
+	return errors.Join(c.repo.git.Storer.SetIndex(c.oldIndex), c.repo.write(c.changes, true))
+}
+
+func (r *Repo) write(changes []Change, back bool) error {
+	for _, ch := range changes {
+		data := ch.After
+		if back {
+			data = ch.Before
+		}
+		p := filepath.Join(r.Root, ch.Path)
+		if data == nil {
+			if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Repo) store(t plumbing.ObjectType, data []byte) (plumbing.Hash, error) {
+	obj := r.git.Storer.NewEncodedObject()
+	obj.SetType(t)
+	w, err := obj.Writer()
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	if _, err := w.Write(data); err != nil {
+		return plumbing.ZeroHash, err
+	}
+	if err := w.Close(); err != nil {
+		return plumbing.ZeroHash, err
+	}
+	return r.git.Storer.SetEncodedObject(obj)
+}
+
+// replace returns the tree with one file set to blob, or removed if blob is zero.
+func (r *Repo) replace(tree plumbing.Hash, path []string, blob plumbing.Hash, mode filemode.FileMode) (plumbing.Hash, error) {
+	t := &object.Tree{}
+	if tree != plumbing.ZeroHash {
+		var err error
+		if t, err = r.git.TreeObject(tree); err != nil {
+			return plumbing.ZeroHash, err
+		}
+	}
+	entries := slices.Clone(t.Entries)
+	i := slices.IndexFunc(entries, func(e object.TreeEntry) bool { return e.Name == path[0] })
+	entry := object.TreeEntry{Name: path[0], Mode: mode, Hash: blob}
+	if len(path) > 1 {
+		var sub plumbing.Hash
+		if i >= 0 && entries[i].Mode == filemode.Dir {
+			sub = entries[i].Hash
+		}
+		h, err := r.replace(sub, path[1:], blob, mode)
+		if err != nil {
+			return plumbing.ZeroHash, err
+		}
+		entry = object.TreeEntry{Name: path[0], Mode: filemode.Dir, Hash: h}
+	}
+	switch {
+	case entry.Hash == plumbing.ZeroHash && i >= 0:
+		entries = slices.Delete(entries, i, i+1)
+	case entry.Hash == plumbing.ZeroHash:
+	case i >= 0:
+		entries[i] = entry
+	default:
+		entries = append(entries, entry)
+	}
+	if len(entries) == 0 {
+		return plumbing.ZeroHash, nil
+	}
+	key := func(e object.TreeEntry) string { // Git sorts directories as "name/"
+		if e.Mode == filemode.Dir {
+			return e.Name + "/"
+		}
+		return e.Name
+	}
+	slices.SortFunc(entries, func(a, b object.TreeEntry) int { return strings.Compare(key(a), key(b)) })
+	obj := r.git.Storer.NewEncodedObject()
+	if err := (&object.Tree{Entries: entries}).Encode(obj); err != nil {
+		return plumbing.ZeroHash, err
+	}
+	return r.git.Storer.SetEncodedObject(obj)
+}
+
+func setEntry(idx *index.Index, ch Change, blob plumbing.Hash, mode filemode.FileMode) {
+	idx.Entries = slices.DeleteFunc(idx.Entries, func(e *index.Entry) bool { return e.Name == ch.Path })
+	if ch.After != nil {
+		// A zero timestamp makes Git compare the content once
+		idx.Entries = append(idx.Entries, &index.Entry{Name: ch.Path, Hash: blob, Mode: mode, Size: uint32(len(ch.After))})
+	}
+	slices.SortFunc(idx.Entries, func(a, b *index.Entry) int { return strings.Compare(a.Name, b.Name) })
+}
+
+func (r *Repo) author() (*object.Signature, error) {
+	cfg, err := r.git.ConfigScoped(config.GlobalScope)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.User.Name == "" || cfg.User.Email == "" {
+		return nil, errors.New("Git does not know your name and email yet (git config user.name, user.email)")
+	}
+	return &object.Signature{Name: cfg.User.Name, Email: cfg.User.Email, When: time.Now()}, nil
+}

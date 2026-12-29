@@ -1,0 +1,243 @@
+package assist
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/noa-nix/noa/internal/agent"
+	"github.com/noa-nix/noa/internal/repo"
+)
+
+// runner answers nix commands without running them.
+type runner func(line string) (string, error)
+
+func (r runner) Run(_ context.Context, _ func(string), name string, args ...string) (string, error) {
+	return r(name + " " + strings.Join(args, " "))
+}
+
+const token = "hunter2-very-secret"
+
+func session(t *testing.T) *Session {
+	t.Helper()
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		".gitattributes": "secrets/** filter=git-crypt\n",
+		"secrets/a.nix":  "{ pw = \"" + token + "\"; enable = \"services\"; }\n",
+		"host.nix":       "{ services.x = { }; }\n",
+	} {
+		p := filepath.Join(root, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(text), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("secrets/a.nix", filepath.Join(root, "link.nix")); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "x"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatal(string(out))
+		}
+	}
+	s, err := New(root, "box", t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Run = runner(func(line string) (string, error) {
+		switch {
+		case strings.Contains(line, "nix eval ") && strings.Contains(line, "--raw"):
+			data, err := os.ReadFile(filepath.Join(s.Copy.Dir, "host.nix"))
+			if strings.Contains(string(data), "broken") {
+				return "", errors.New("syntax error near " + token)
+			}
+			return "/nix/store/x.drv", err
+		case strings.HasPrefix(line, "journalctl"):
+			return "login with " + token + "\npassword=abcdefgh ok", nil
+		}
+		return "", nil
+	})
+	return s
+}
+
+func call(t *testing.T, s *Session, tool string, args map[string]string) (string, error) {
+	t.Helper()
+	for _, tl := range s.Tools(false) {
+		if tl.Name == tool {
+			return tl.Run(t.Context(), args)
+		}
+	}
+	t.Fatal("no tool", tool)
+	return "", nil
+}
+
+func TestToolsStayInside(t *testing.T) {
+	s := session(t)
+	for _, p := range []string{"../x", "/etc/passwd", "secrets/a.nix", "./secrets/../secrets/a.nix", "link.nix", "."} {
+		if out, err := call(t, s, "read_file", map[string]string{"path": p}); err == nil {
+			t.Errorf("read %s: %s", p, out)
+		}
+	}
+	for _, p := range []string{"flake.lock", ".gitattributes", "sub/.gitattributes", ".git/config", "secrets/new.nix", "../x", "link.nix"} {
+		if _, err := call(t, s, "write_file", map[string]string{"path": p, "content": "x"}); err == nil {
+			t.Error("wrote", p)
+		}
+	}
+	for _, tool := range []string{"list_files", "search_files"} {
+		if out, _ := call(t, s, tool, map[string]string{"text": "e"}); strings.Contains(out, "secrets/a") || strings.Contains(out, token) {
+			t.Error(tool, "shows encrypted files:", out)
+		}
+	}
+	if _, err := call(t, s, "read_log", map[string]string{"unit": "--root=/x"}); err == nil {
+		t.Error("an option was accepted as a service")
+	}
+	if _, err := call(t, s, "option_value", map[string]string{"option": "a; b"}); err == nil {
+		t.Error("an expression was accepted as an option")
+	}
+}
+
+func TestSecretsAreHidden(t *testing.T) {
+	s := session(t)
+	out, err := call(t, s, "read_log", map[string]string{"unit": "x.service"})
+	if err != nil || strings.Contains(out, token) || strings.Contains(out, "abcdefgh") || !strings.Contains(out, "ok") {
+		t.Error(out, err)
+	}
+	// Words that are also public must stay readable
+	if s.redact("services") != "services" {
+		t.Error("too much is hidden")
+	}
+}
+
+func TestReadOnlyHasNoWritingTools(t *testing.T) {
+	for _, tl := range session(t).Tools(true) {
+		if strings.HasPrefix(tl.Name, "write") || strings.HasPrefix(tl.Name, "edit") || strings.HasPrefix(tl.Name, "delete") {
+			t.Error(tl.Name)
+		}
+	}
+}
+
+// scripted plays one step per answer.
+type scripted struct {
+	t     *testing.T
+	steps []func(r agent.Request) string
+	n     int
+}
+
+func (*scripted) Name() string { return "scripted" }
+func (*scripted) Paid() bool   { return false }
+func (p *scripted) Answer(_ context.Context, r agent.Request) (string, error) {
+	p.n++
+	return p.steps[p.n-1](r), nil
+}
+
+func TestErrorsAreRepairedBeforeTheUserSeesThem(t *testing.T) {
+	s := session(t)
+	write := func(text string) func(agent.Request) string {
+		return func(agent.Request) string {
+			if _, err := call(t, s, "write_file", map[string]string{"path": "host.nix", "content": text}); err != nil {
+				t.Error(err)
+			}
+			return "answer \x1b[31m" + text
+		}
+	}
+	p := &scripted{t: t, steps: []func(agent.Request) string{write("broken"), func(r agent.Request) string {
+		last := r.History[len(r.History)-1].Text
+		if !strings.Contains(last, "syntax error") || strings.Contains(last, token) {
+			t.Error("message to the AI:", last)
+		}
+		return write("fine")(r)
+	}}}
+	talk := &Talk{Session: s, Chain: &agent.Chain{Providers: []agent.Provider{p}}}
+	answer, checked, err := talk.Say(t.Context(), "do it")
+	if err != nil || checked == nil || answer != "answer [31mfine" || p.n != 2 {
+		t.Errorf("%q %v %v %d", answer, checked, err, p.n)
+	}
+}
+
+func TestRank(t *testing.T) {
+	names := []string{"syncthing-tray", "gnome-syncthing", "syncthing", "other"}
+	got := best(names, 3, func(n string) int { return rank(n, "", "syncthing") })
+	if strings.Join(got, " ") != "syncthing syncthing-tray gnome-syncthing" {
+		t.Error(got)
+	}
+}
+
+func TestCause(t *testing.T) {
+	err := errors.New("nix eval: error:\n  … while evaluating\n  error: attribute 'x' missing")
+	if got := Cause(err); got != "attribute 'x' missing" {
+		t.Error(got)
+	}
+	if got := Cause(errors.New("a: error: b")); got != "a: error: b" {
+		t.Error(got)
+	}
+}
+
+func TestIsolatedHasNoNetwork(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	connect := []string{"bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/" + port}
+	if out, err := exec.Command(connect[0], connect[1:]...).CombinedOutput(); err != nil {
+		t.Fatalf("the test itself cannot connect: %s", out)
+	}
+	works, err := isolated("true")
+	if err != nil {
+		t.Skip(err)
+	}
+	if out, err := exec.Command(works[0], works[1:]...).CombinedOutput(); err != nil {
+		t.Skipf("bubblewrap does not work here: %s", out)
+	}
+	args, _ := isolated(connect...)
+	if exec.Command(args[0], args[1:]...).Run() == nil {
+		t.Error("there is a network")
+	}
+	args, _ = isolated("bash", "-c", "ls -A /run/nscd /run/systemd/resolve 2>/dev/null | grep -v :$ | grep .")
+	if out, err := exec.Command(args[0], args[1:]...).Output(); err == nil {
+		t.Errorf("names can be looked up through %s", out)
+	}
+}
+
+func TestOnlyWhatTheAIWroteIsIsolated(t *testing.T) {
+	s := session(t)
+	var lines []string
+	s.Run = runner(func(line string) (string, error) { lines = append(lines, line); return "", nil })
+	for _, path := range []string{"flake.lock", "host.nix"} {
+		lines = nil
+		if _, err := s.eval(t.Context(), []repo.Change{{Path: path}}, "x"); err != nil {
+			t.Skip(err)
+		}
+		last := lines[len(lines)-1]
+		if got := strings.Contains(last, "--unshare-net") && strings.Contains(last, "allow-import-from-derivation false"); got != (path == "host.nix") {
+			t.Error(path, last)
+		}
+	}
+}
+
+func TestDownloadsMustNotCarrySecrets(t *testing.T) {
+	s := session(t)
+	drv := func(text string) []string {
+		p := filepath.Join(t.TempDir(), "x.drv")
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return []string{p}
+	}
+	if hosts, err := s.directDownloads(drv(`("outputHash","x"),("url","https://example.org/a")`)); err != nil || strings.Join(hosts, "") != "example.org" {
+		t.Error(hosts, err)
+	}
+	if _, err := s.directDownloads(drv(`("outputHash","x"),("url","https://example.org/` + token + `")`)); err == nil {
+		t.Error("a download with a secret was accepted")
+	}
+	if hosts, err := s.directDownloads(drv(`("pw","` + token + `")`)); err != nil || hosts != nil {
+		t.Error("ordinary builds may use secrets:", hosts, err)
+	}
+}

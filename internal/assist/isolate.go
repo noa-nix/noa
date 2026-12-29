@@ -1,0 +1,122 @@
+package assist
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/noa-nix/noa/internal/nix"
+	"github.com/noa-nix/noa/internal/repo"
+)
+
+// Evaluating a configuration can read all of its files, encrypted ones too,
+// and can open network connections. What the AI wrote is therefore evaluated
+// without a network until the user approves it.
+
+// Sockets through which a program without a network can still have names
+// looked up. A name can carry data to whoever answers for its domain.
+var lookupSockets = []string{"/run/nscd", "/run/systemd/resolve", "/run/dbus", "/run/avahi-daemon", "/run/user"}
+
+// isolated wraps a command so that it has no network.
+func isolated(args ...string) ([]string, error) {
+	bin, err := exec.LookPath("bwrap")
+	if err != nil {
+		return nil, errors.New("bubblewrap (bwrap) is missing; without it noa cannot safely check what the AI wrote")
+	}
+	out := []string{bin, "--dev-bind", "/", "/", "--unshare-net", "--die-with-parent"}
+	for _, d := range lookupSockets {
+		if _, err := os.Stat(d); err == nil {
+			out = append(out, "--tmpfs", d)
+		}
+	}
+	return append(append(out, "--"), args...), nil
+}
+
+// onlyLock reports whether noa's own update is the only change.
+func onlyLock(files []repo.Change) bool {
+	return !slices.ContainsFunc(files, func(f repo.Change) bool { return f.Path != "flake.lock" })
+}
+
+// eval evaluates part of the configuration in the copy.
+func (s *Session) eval(ctx context.Context, files []repo.Change, attr string, flags ...string) (string, error) {
+	args := append([]string{"nix", "eval", "--no-write-lock-file"}, flags...)
+	args = append(args, attr)
+	if !onlyLock(files) {
+		if err := s.fetchInputs(ctx); err != nil {
+			return "", err
+		}
+		// Builds started by the evaluation would run in the Nix daemon, which
+		// has a network. The flake must not switch that back on.
+		args = append(args, "--option", "allow-import-from-derivation", "false", "--option", "accept-flake-config", "false")
+		var err error
+		if args, err = isolated(args...); err != nil {
+			return "", err
+		}
+	}
+	return s.Run.Run(ctx, nil, args[0], args[1:]...)
+}
+
+// fetchInputs gets the inputs of the unchanged configuration, because the
+// isolated evaluation cannot.
+func (s *Session) fetchInputs(ctx context.Context) error {
+	if s.fetched {
+		return nil
+	}
+	_, err := s.Run.Run(ctx, nil, "nix", "flake", "archive", "--json", "--no-write-lock-file", "path:"+s.base)
+	s.fetched = err == nil
+	return err
+}
+
+// Prepare does before approval what is safe to do: everything for a plain
+// update, otherwise only downloads from the configured binary caches.
+func (s *Session) Prepare(ctx context.Context, c *Checked, t *nix.Tracker) error {
+	if onlyLock(c.Files) {
+		_, err := s.Build(ctx, c, t)
+		return err
+	}
+	for paths := range slices.Chunk(c.Plan.Fetch, 500) {
+		args := append([]string{"build", "--no-link", "--log-format", "internal-json", "-v"}, paths...)
+		if _, err := s.Run.Run(ctx, t.Line, "nix", args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var address = regexp.MustCompile(`(?:https?|ftp|git|ssh)://([A-Za-z0-9.-]+)`)
+
+// directDownloads returns the hosts that building the derivations contacts.
+// It fails if a download contains something from an encrypted file.
+func (s *Session) directDownloads(drvs []string) ([]string, error) {
+	var hosts []string
+	for _, d := range drvs {
+		data, err := os.ReadFile(d)
+		if err != nil {
+			return nil, err
+		}
+		text := string(data)
+		if !strings.Contains(text, `("outputHash",`) {
+			continue // builds without a fixed result have no network
+		}
+		for _, w := range s.secrets {
+			if strings.Contains(text, w) {
+				return nil, fmt.Errorf("the download %s contains text from an encrypted file, which is not allowed", nix.Name(d))
+			}
+		}
+		found := address.FindAllStringSubmatch(text, -1)
+		for _, m := range found {
+			hosts = append(hosts, m[1])
+		}
+		if len(found) == 0 {
+			hosts = append(hosts, filepath.Base(d))
+		}
+	}
+	slices.Sort(hosts)
+	return slices.Compact(hosts), nil
+}

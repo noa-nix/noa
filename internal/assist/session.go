@@ -1,0 +1,227 @@
+// Package assist carries out a request: the AI works on a private copy of the
+// configuration, noa checks it, and only an approved result is applied.
+package assist
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"github.com/noa-nix/noa/internal/nix"
+	"github.com/noa-nix/noa/internal/repo"
+)
+
+// Session is one conversation and its copy of the configuration.
+type Session struct {
+	Repo   *repo.Repo
+	Copy   *repo.Copy
+	Host   string
+	Run    nix.Runner
+	Cache  string            // directory for the package index
+	Notify func(what string) // what is happening, in plain words
+
+	base    string // unchanged second copy, safe to evaluate with a network
+	fetched bool   // the inputs of base are in the store
+	secrets []string
+	checked *Checked
+	options map[string]option
+	index   []pkg
+}
+
+// Checked is a configuration that evaluated without errors.
+type Checked struct {
+	Drv     string
+	Plan    nix.Plan
+	Updates []nix.Change
+	Files   []repo.Change
+	Hosts   []string // contacted by the build itself, outside the binary caches
+	sum     [32]byte
+}
+
+// New prepares a session with a private copy below tmp.
+func New(root, host, tmp, cache string) (*Session, error) {
+	r, err := repo.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	dir, base := filepath.Join(tmp, "config"), filepath.Join(tmp, "base")
+	if err := errors.Join(os.Mkdir(dir, 0o700), os.Mkdir(base, 0o700)); err != nil {
+		return nil, err
+	}
+	c, err := r.Copy(dir)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := r.Copy(base); err != nil {
+		return nil, err
+	}
+	s := &Session{Repo: r, Copy: c, base: base, Host: host, Run: nix.Exec{}, Cache: cache, Notify: func(string) {}}
+	return s, s.collectSecrets()
+}
+
+func (s *Session) attr(dir, path string) string {
+	return fmt.Sprintf("path:%s#nixosConfigurations.%q.config.%s", dir, s.Host, path)
+}
+
+func fingerprint(files []repo.Change) [32]byte {
+	h := sha256.New()
+	for _, f := range files {
+		fmt.Fprintf(h, "%q %t %d\n", f.Path, f.After == nil, len(f.After))
+		h.Write(f.After)
+	}
+	return [32]byte(h.Sum(nil))
+}
+
+// Check evaluates the configuration in the copy, unless this exact state was
+// checked before.
+func (s *Session) Check(ctx context.Context) (*Checked, error) {
+	files, err := s.Copy.Changes()
+	if err != nil {
+		return nil, err
+	}
+	sum := fingerprint(files)
+	if s.checked != nil && s.checked.sum == sum {
+		return s.checked, nil
+	}
+	s.Notify("Checking the configuration")
+	drv, err := s.eval(ctx, files, s.attr(s.Copy.Dir, "system.build.toplevel.drvPath"), "--raw")
+	if err != nil {
+		return nil, err
+	}
+	var log strings.Builder
+	if _, err := s.Run.Run(ctx, func(l string) { log.WriteString(l + "\n") }, "nix", "build", "--dry-run", "--no-link", drv+"^*"); err != nil {
+		return nil, err
+	}
+	c := &Checked{Drv: drv, Plan: nix.ParsePlan(log.String()), Files: files, sum: sum}
+	if !onlyLock(files) {
+		if c.Hosts, err = s.directDownloads(c.Plan.Build); err != nil {
+			return nil, err
+		}
+	}
+	running, err := s.Run.Run(ctx, nil, "nix-store", "-qR", "/run/current-system")
+	if err != nil {
+		return nil, err
+	}
+	c.Updates = nix.Compare(strings.Fields(running), append(c.Plan.Build, c.Plan.Fetch...), nil, true)
+	s.checked = c
+	return c, nil
+}
+
+// UpdateInputs updates flake.lock in the copy and describes what moved.
+func (s *Session) UpdateInputs(ctx context.Context, inputs []string) (string, error) {
+	s.Notify("Looking for updates")
+	lock := filepath.Join(s.Copy.Dir, "flake.lock")
+	before, err := os.ReadFile(lock)
+	if err != nil {
+		return "", err
+	}
+	args := append([]string{"flake", "update", "--flake", "path:" + s.Copy.Dir}, inputs...)
+	if _, err := s.Run.Run(ctx, nil, "nix", args...); err != nil {
+		return "", err
+	}
+	after, err := os.ReadFile(lock)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(s.base, "flake.lock"), after, 0o600); err != nil {
+		return "", err
+	}
+	moved, _, err := nix.CompareLocks(before, after)
+	if err != nil {
+		return "", err
+	}
+	var out []string
+	for _, m := range moved {
+		out = append(out, m.String())
+	}
+	return strings.Join(out, ", "), nil
+}
+
+// Build builds the checked system and returns its store path.
+func (s *Session) Build(ctx context.Context, c *Checked, t *nix.Tracker) (string, error) {
+	out, err := s.Run.Run(ctx, t.Line, "nix", "build", "--no-link", "--print-out-paths",
+		"--log-format", "internal-json", "-v", c.Drv+"^out")
+	if err != nil {
+		if ctx.Err() == nil && len(t.Messages) > 0 {
+			err = errors.New(strings.Join(t.Messages, "\n"))
+		}
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// Activate switches to a built system. If that fails before the system became
+// active, the previous one is made the default again, also for the next boot.
+// sudo may ask for the password, so interactive runs on the terminal.
+func Activate(ctx context.Context, interactive func(ctx context.Context, name string, args ...string) error, system string) (active bool, err error) {
+	const current, profile = "/run/current-system", "/nix/var/nix/profiles/system"
+	before, err := filepath.EvalSymlinks(current)
+	if err != nil {
+		return false, err
+	}
+	err = interactive(ctx, "sudo", "nixos-rebuild", "switch", "--store-path", system)
+	if now, linkErr := filepath.EvalSymlinks(current); err == nil || (linkErr == nil && now == system) {
+		return true, err
+	}
+	if next, linkErr := filepath.EvalSymlinks(profile); linkErr != nil || next != before {
+		if back := interactive(ctx, "sudo", "nixos-rebuild", "switch", "--store-path", before); back != nil {
+			err = errors.Join(err, fmt.Errorf("going back to the previous system failed too: %w", back))
+		}
+	}
+	return false, err
+}
+
+// collectSecrets remembers the words that occur only in encrypted files, so
+// that they can be removed from anything shown to a model.
+func (s *Session) collectSecrets() error {
+	files, err := s.Repo.Files()
+	if err != nil {
+		return err
+	}
+	words := func(data []byte) []string {
+		return strings.FieldsFunc(string(data), func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"'=;,`, r) })
+	}
+	var public strings.Builder
+	secret := map[string]bool{}
+	for _, f := range files {
+		p := filepath.Join(s.Copy.Dir, f)
+		if info, err := os.Lstat(p); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if !s.Repo.Protected(f) {
+			public.Write(data)
+			continue
+		}
+		for _, w := range words(data) {
+			if len(w) >= 8 {
+				secret[w] = true
+			}
+		}
+	}
+	for w := range secret {
+		if !strings.Contains(public.String(), w) {
+			s.secrets = append(s.secrets, w)
+		}
+	}
+	return nil
+}
+
+var credential = regexp.MustCompile(`(?i)\b(password|passwd|token|secret|api[_-]?key|authorization:? bearer|authorization:? basic)(["']?\s*[=: ]\s*["']?)([^\s"',;]{6,})`)
+
+// redact removes known secrets and things that look like credentials.
+func (s *Session) redact(text string) string {
+	for _, w := range s.secrets {
+		text = strings.ReplaceAll(text, w, "[hidden]")
+	}
+	return credential.ReplaceAllString(text, "$1$2[hidden]")
+}

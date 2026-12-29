@@ -1,0 +1,35 @@
+{
+  lib,
+  buildGoModule,
+  makeWrapper,
+  bubblewrap,
+  gitMinimal,
+}:
+buildGoModule {
+  pname = "noa";
+  version = "0.1.0-dev";
+  src = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ../go.mod
+      ../go.sum
+      ../cmd
+      ../internal
+    ];
+  };
+  vendorHash = "sha256-uEdqh0t1kHx+G72bH9Dp55e3iKuInHYQTXL030OuG+8=";
+  env.CGO_ENABLED = 0;
+  ldflags = [ "-X main.version=0.1.0-dev" ];
+  nativeBuildInputs = [ makeWrapper ];
+  nativeCheckInputs = [
+    bubblewrap
+    gitMinimal
+  ];
+  # Nix, sudo and the AI clients come from the system
+  postFixup = "wrapProgram $out/bin/noa --suffix PATH : ${lib.makeBinPath [ bubblewrap ]}";
+  meta = {
+    description = "Plain-language assistant for NixOS";
+    mainProgram = "noa";
+    platforms = lib.platforms.linux;
+  };
+}
