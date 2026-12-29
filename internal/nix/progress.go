@@ -45,6 +45,12 @@ type Progress struct {
 	Active         []Activity
 }
 
+// Stale are the inputs that did not answer, so that Nix used an old copy.
+type Stale struct {
+	Silent  []string
+	Limited []string // refused by GitHub because of too many requests
+}
+
 // Tracker turns the internal-json log of one Nix command into progress.
 type Tracker struct {
 	mu       sync.Mutex
@@ -57,7 +63,7 @@ type Tracker struct {
 	Messages []string // errors, without colours
 	Other    []string // anything that is not a log event
 	Failures []Failure
-	Stale    []string          // inputs that did not answer, so Nix used an old copy
+	Stale    Stale
 	OnSource func(name string) // called for each input that Nix looks up
 }
 
@@ -87,7 +93,7 @@ func NewTracker() *Tracker {
 var (
 	ansi        = regexp.MustCompile("\x1b\\[[0-9;]*m")
 	source      = regexp.MustCompile(`(?:api\.github\.com/repos/[^/']+/|^fetching Git repository '.*/)([^/']+?)(?:\.git)?(?:/commits/.*)?'$`)
-	stale       = regexp.MustCompile(`'([^']+)'.*(?:using cached version|continuing with the most recent version)`)
+	stale       = regexp.MustCompile(`(?s)^[^']*'([^']+)'.*(?:using cached version|using expired cached ref|continuing with the most recent version)`)
 	repoName    = regexp.MustCompile(`(?:api\.github\.com/repos/[^/]+/|/)([^/]+?)(?:\.git)?(?:/commits/.*)?$`)
 	cannotBuild = regexp.MustCompile(`Cannot build '([^']+\.drv)'`)
 	mismatchDrv = regexp.MustCompile(`hash mismatch in fixed-output derivation '([^']+)'`)
@@ -128,8 +134,12 @@ func (t *Tracker) Line(line string) {
 			if r := repoName.FindStringSubmatch(name); r != nil {
 				name = r[1]
 			}
-			if !slices.Contains(t.Stale, name) {
-				t.Stale = append(t.Stale, name)
+			list := &t.Stale.Silent
+			if strings.Contains(msg, "rate limit exceeded") {
+				list = &t.Stale.Limited
+			}
+			if !slices.Contains(*list, name) {
+				*list = append(*list, name)
 			}
 		}
 	}

@@ -125,8 +125,13 @@ func TestTrackerNoticesUnansweredSources(t *testing.T) {
 	} {
 		tr.Line(`@nix {"action":"msg","level":1,"msg":"` + msg + `"}`)
 	}
-	if strings.Join(tr.Stale, " ") != "nixpkgs applet" || len(tr.Messages) != 0 {
-		t.Errorf("got %q, errors %q", tr.Stale, tr.Messages)
+	if strings.Join(tr.Stale.Silent, " ") != "nixpkgs applet" || len(tr.Stale.Limited) > 0 || len(tr.Messages) != 0 {
+		t.Errorf("got %+v, errors %q", tr.Stale, tr.Messages)
+	}
+	tr.Line(`@nix {"action":"msg","level":1,"msg":"warning: unable to download 'https://api.github.com/repos/nix-community/disko/commits/HEAD': HTTP error 403\n\nresponse body:\n\n{\"message\":\"API rate limit exceeded for 192.0.2.1. (But here's the good news: ...)\"}; using cached version"}`)
+	tr.Line(`@nix {"action":"msg","level":1,"msg":"warning: could not get HEAD ref for repository 'https://example.org/a/b/other.git'; using expired cached ref 'refs/heads/main'"}`)
+	if strings.Join(tr.Stale.Silent, " ") != "nixpkgs applet other" || strings.Join(tr.Stale.Limited, " ") != "disko" {
+		t.Errorf("got %+v", tr.Stale)
 	}
 }
 

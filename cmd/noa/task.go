@@ -101,7 +101,7 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 		a.Error("Fetching the updates failed: " + assist.Cause(err))
 		return prompt + "\n\n" + a.talk.Problem("Fetching the updates failed, so nothing was updated. Explain the user what is wrong and what they can do", err), nil
 	}
-	silent := assist.Printable(strings.Join(stale, ", "))
+	silent := unanswered(stale)
 	if moved == "" {
 		sources, err := a.session.Sources(inputs)
 		if err != nil {
@@ -115,7 +115,7 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 			p.find.End(ui.Done, fmt.Sprintf("checked %d sources, none has anything new", len(sources)))
 			if silent != "" {
 				p.Title = "Could not check everything"
-				p.find.End(ui.Failed, "no answer: "+silent)
+				p.find.End(ui.Failed, fmt.Sprintf("%d sources did not answer", len(stale.Silent)+len(stale.Limited)))
 			}
 			p.Heading = "What you have"
 			for _, s := range sources {
@@ -124,14 +124,15 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 		})
 		a.Keep()
 		if silent != "" {
-			return "", errors.New("\nSome sources did not answer, so there may be updates that noa cannot see.\nNothing was changed. Check your internet connection and try again.")
+			a.Warn("\n" + silent)
+			return "", errors.New("There may be updates that noa cannot see. Nothing was changed, try again later.")
 		}
 		a.Success("\nEverything is up to date. There is nothing to build or switch to.")
 		a.restart()
 		return "", nil
 	}
 	if silent != "" {
-		a.Warn("These sources did not answer, so they stay as they are: " + silent)
+		a.Warn(silent + "\nThey stay as they are.")
 	}
 	p.Do(func() {
 		p.find.End(ui.Done, moved)
@@ -166,6 +167,18 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 		next = a.broken(broken)
 	}
 	return next, err
+}
+
+// unanswered explains why sources could not be checked, or is empty.
+func unanswered(s nix.Stale) string {
+	var out []string
+	if len(s.Limited) > 0 {
+		out = append(out, "GitHub allows 60 requests per hour without signing in, and they are used up. Not checked:\n   "+strings.Join(s.Limited, "\n   "))
+	}
+	if len(s.Silent) > 0 {
+		out = append(out, "No answer, because of the connection or a missing sign-in:\n   "+strings.Join(s.Silent, "\n   "))
+	}
+	return assist.Printable(strings.Join(out, "\n"))
 }
 
 // remark is a comment of the AI that arrives when it is ready.
