@@ -15,10 +15,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/noa-nix/noa/internal/proc"
 )
 
 // Claude uses the installed, signed-in Claude Code. noa never touches the
@@ -80,9 +81,7 @@ func (c Claude) Answer(ctx context.Context, r Request) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, claudeArgs(r.System, path, cmp.Or(c.Model, "sonnet"))...)
 	cmd.Dir, cmd.Env = dir, claudeEnv(os.Environ())
 	cmd.Stdin = strings.NewReader(transcript(r.History))
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = 5 * time.Second
+	proc.Contain(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()

@@ -8,8 +8,8 @@ import (
 	"io"
 	"os/exec"
 	"strings"
-	"syscall"
-	"time"
+
+	"github.com/noa-nix/noa/internal/proc"
 )
 
 // Runner starts external programs. Tests replace it.
@@ -41,10 +41,7 @@ func (e *Error) Unwrap() error { return e.Err }
 // Run implements Runner.
 func (Exec) Run(ctx context.Context, onLine func(string), name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	// Own process group: Ctrl-C reaches noa alone, which then stops the group
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = 10 * time.Second
+	proc.Contain(cmd)
 	var stdout, tail bytes.Buffer
 	cmd.Stdout = &stdout
 	pr, pw := io.Pipe()

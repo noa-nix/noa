@@ -32,6 +32,7 @@ type app struct {
 	mu     sync.Mutex
 	doing  *ui.Stage // shows what the session reports
 	screen *ui.Board
+	said   time.Time // when the session last reported something
 }
 
 func (a *app) notify(what string) {
@@ -40,6 +41,7 @@ func (a *app) notify(what string) {
 	a.mu.Unlock()
 	if stage != nil {
 		screen.Do(func() {
+			a.said = time.Now()
 			if stage.State == ui.Running {
 				stage.Text = what
 			}
@@ -88,10 +90,17 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 		return "about a minute left, judging by past runs"
 	}
 	p.find.Start("Looking for updates")
+	a.said = time.Now()
+	p.Refresh = func() {
+		if time.Since(a.said) > 10*time.Second {
+			p.find.Text = "Waiting for a source to answer, Ctrl+C stops"
+		}
+	}
 	a.follow(p.Board, p.find)
 	a.Show(p.Board)
 
 	moved, stale, err := a.session.UpdateInputs(ctx, inputs)
+	p.Do(func() { p.Refresh = nil })
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -115,7 +124,7 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 			p.find.End(ui.Done, fmt.Sprintf("checked %d sources, none has anything new", len(sources)))
 			if silent != "" {
 				p.Title = "Could not check everything"
-				p.find.End(ui.Failed, fmt.Sprintf("%d sources did not answer", len(stale.Silent)+len(stale.Limited)))
+				p.find.End(ui.Failed, fmt.Sprintf("%d of %d sources did not answer", len(stale.Silent)+len(stale.Limited), len(sources)))
 			}
 			p.Heading = "What you have"
 			for _, s := range sources {
