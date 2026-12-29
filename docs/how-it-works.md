@@ -13,6 +13,13 @@ An AI makes mistakes. noa is therefore built so that a mistake costs you a "no" 
 
 noa never pushes, and it neither shows encrypted files (Git filters such as git-crypt) to an AI nor changes them.
 
+## Root Rights
+
+Run noa as your normal user, not with `sudo`. Preparing, checking, building and committing a change need no root rights. noa calls `sudo` only for `nixos-rebuild switch`: after you agreed to a change or a rollback, and to return to the previous system if activating fails. `sudo` asks for your password as usual. The AI cannot call it.
+
+!!! warning
+    If you allow `nixos-rebuild` without a password, every program that runs as your user can activate any system and so become root. noa then switches right after your yes.
+
 ## What the AI Can Do
 
 The AI has no shell. It gets a fixed set of tools from noa, such as reading and changing files in the copy of the configuration, searching packages and options, and reading logs and the state of services. Programs like Claude Code run with their own tools turned off. Codex cannot turn off all of its tools, so noa runs it in a sandbox that contains only Codex and its login.

@@ -79,6 +79,7 @@ Add `--dry-run` to see the result without applying anything.
 nix build                                           # builds noa and runs the unit tests
 nix build .#checks.x86_64-linux.activation -L       # activates, fails and goes back in a virtual machine
 nix build .#checks.x86_64-linux.secrets -L          # tries to get secrets out before the approval
+nix build .#website                                 # builds the website from docs/
 ```
 
 ## License

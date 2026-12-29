@@ -36,6 +36,8 @@ Add noa to the `flake.nix` of your configuration:
 
 noa expects your configuration in `/etc/nixos`, unless you [set another place](./configuration.md). For requests in plain language it needs an AI service, by default an installed and signed-in Claude Code.
 
+Your user must be able to write to that folder, because noa edits and commits there without root rights. If it belongs to root, move the configuration to your home directory and set that place, or give the folder to your user.
+
 Then rebuild the system once by hand:
 
 ```bash

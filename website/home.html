@@ -1,0 +1,95 @@
+{% extends "main.html" %}
+{% block tabs %}{{ super() }}
+<div class="home">
+  <section class="sky">
+    <div class="wrap">
+      <div class="say">
+        <h1>Look after NixOS in plain language</h1>
+        <p><strong>NOA is the NixOS Agent:</strong> an AI assistant for the terminal that looks after your NixOS computer. Tell it what you want. It changes your configuration, shows you the result and applies it once you agree. You do not need to know Nix for that.</p>
+        <div class="go"><a href="{{ 'installation/' | url }}">Install noa</a><a href="{{ config.repo_url }}">See the code</a></div>
+      </div>
+      <svg class="boat" viewBox="0 0 100 84" aria-hidden="true"><circle cx="86" cy="14" r="8" fill="#ffe08a"/><path fill="#ff6b54" d="M29 48V31L50 13l21 18v17z"/><path fill="#e8452f" d="M50 13l21 18v17H60V31z" opacity=".55"/><rect x="45" y="30" width="10" height="13" fill="#ffe08a"/><path fill="#fff" d="M7 53h86c-2 17-10 27-20 30H27C17 80 9 70 7 53z"/><path fill="#cfe3f5" d="M93 53c-2 17-10 27-20 30H56c12-5 19-15 21-30z"/></svg>
+    </div>
+    <svg class="waves" viewBox="0 0 1200 110" preserveAspectRatio="none" aria-hidden="true"><path fill="#7fd6ee" d="M0 32q75-34 150 0t150 0 150 0 150 0 150 0 150 0 150 0 150 0v80H0z"/><path fill="#2aa9cf" d="M0 58q100-34 200 0t200 0 200 0 200 0 200 0 200 0v60H0z"/><path fill="#0b3a63" d="M0 86q75-26 150 0t150 0 150 0 150 0 150 0 150 0 150 0 150 0v30H0z"/></svg>
+  </section>
+  <section class="sea"><div class="wrap">
+    <div>
+      <h2>Install programs with one command</h2>
+      <p>Tell noa which program you want. It edits your NixOS configuration for you and shows you what changes. Nothing is installed until you say yes.</p>
+    </div>
+    <div class="term"><div class="bar" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div data-cast="install" data-poster="28.5,27" role="group" aria-label="Recording: noa installs the program cowsay. It explains the change, asks, and after a yes it builds, saves and activates it. Then cowsay runs."><noscript>The recording needs JavaScript.</noscript></div></div>
+  </div></section>
+  <section class="sea talk"><div class="wrap">
+    <div>
+      <h2>No command for it? Say it in your own words.</h2>
+      <p>Describe what you want, and noa finds the right NixOS options. Not quite right yet? Tell it what to change before you agree.</p>
+    </div>
+    <div class="term"><div class="bar" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div data-cast="talk" data-poster="45.5,44.8" role="group" aria-label="Recording: somebody asks noa to delete old versions of the system every week, and then to keep more of them. noa changes its proposal, and applies it after a yes."><noscript>The recording needs JavaScript.</noscript></div></div>
+  </div></section>
+  <section class="sea fits"><div class="wrap">
+    <div>
+      <h2>Works with the flake you already have</h2>
+      <p>noa uses your configuration in <code>/etc/nixos</code>, or in another folder you choose. There is no second configuration to maintain.</p>
+      <ul>
+        <li>It edits the <code>.nix</code> files you already have.</li>
+        <li>Each change becomes a normal Git commit on your computer. noa never pushes.</li>
+        <li>It runs as your normal user. Only switching to the new system needs <code>sudo</code>, and only after your yes. The AI cannot use it.</li>
+        <li>You can still edit and run <code>nixos-rebuild</code> by hand.</li>
+      </ul>
+      <p>You need a flake-based configuration in a Git repository. <a href="{{ 'installation/' | url }}">Add noa to yours</a></p>
+    </div>
+    <div class="term"><div class="bar"><b>/etc/nixos/flake.nix</b></div>
+<pre tabindex="0"><code>{
+<mark>  inputs.noa.url = "github:noa-nix/noa";</mark>
+
+  outputs = { nixpkgs, <mark>noa,</mark> ... }: {
+    nixosConfigurations.laptop = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+<mark>        { environment.systemPackages = [</mark>
+<mark>            noa.packages.x86_64-linux.default ]; }</mark>
+      ];
+    };
+  };
+}</code></pre></div>
+  </div></section>
+  <section class="facts"><div class="wrap">
+    <div><h2>The AI prepares, you decide</h2><p>It works on a copy of your configuration and only has the tools noa gives it. Nothing is applied before you agree. <a href="{{ 'how-it-works/' | url }}">How it works</a></p></div>
+    <div><h2>There is a way back</h2><p>If activating a change fails, noa takes it back. Later you return to an earlier system with <code>noa rollback</code>. <a href="{{ 'usage/' | url }}#going-back">Going back</a></p></div>
+    <div><h2>Your choice of AI</h2><p>Use your Claude or ChatGPT subscription, or a service with an OpenAI-compatible interface. If one is down, the next continues. <a href="{{ 'configuration/' | url }}">Configuration</a></p></div>
+    <div><h2>Make it yours</h2><p>Turn requests you repeat into your own commands. Each one is a small text file. <a href="{{ 'own-commands/' | url }}">Your own commands</a></p></div>
+    <div><h2>Updates without AI</h2><p>noa updates your system and the packages you defined yourself on its own. An AI only explains what is new. <a href="{{ 'usage/' | url }}#your-own-packages">Your own packages</a></p></div>
+    <div><h2>Still young</h2><p>noa is under development and has no release yet. Expect things to change.</p></div>
+  </div></section>
+</div>
+{% endblock %}
+{% block container %}{% endblock %}
+{% block styles %}{{ super() }}<link rel="stylesheet" href="{{ 'assets/player/asciinema-player.css' | url }}">{% endblock %}
+{% block scripts %}{{ super() }}
+<script src="{{ 'assets/player/asciinema-player.min.js' | url }}"></script>
+<script>
+{
+  const small = matchMedia('(max-width: 44rem)').matches;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  for (const box of document.querySelectorAll('[data-cast]')) {
+    const file = "{{ 'assets/demo/' | url }}" + box.dataset.cast + (small ? '-narrow' : '-wide') + '.cast';
+    const player = AsciinemaPlayer.create(file, box, {
+      fit: 'width', loop: !calm, preload: true, theme: 'noa', controls: true,
+      poster: 'npt:' + box.dataset.poster.split(',')[small ? 1 : 0],
+      terminalFontFamily: '"JetBrains Mono", Hack, "DejaVu Sans Mono", monospace',
+    });
+    if (calm) continue;
+    // Plays while it is visible, until the reader takes over
+    let playing = false;
+    const seen = new IntersectionObserver((all) => {
+      const visible = all.at(-1).isIntersecting;
+      if (visible !== playing) { playing = visible; visible ? player.play() : player.pause(); }
+    }, { threshold: 0.4 });
+    seen.observe(box);
+    for (const e of ['pointerdown', 'keydown']) box.addEventListener(e, () => seen.disconnect(), { once: true });
+  }
+}
+</script>
+{% endblock %}

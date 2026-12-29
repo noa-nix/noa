@@ -14,6 +14,7 @@
     {
       packages = each (system: {
         default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
+        website = nixpkgs.legacyPackages.${system}.callPackage ./nix/website.nix { };
       });
       checks = each (
         system:

@@ -1,0 +1,35 @@
+site_name: noa
+site_url: https://noa-nix.github.io/
+site_description: NOA, the NixOS Agent, looks after a NixOS computer in plain language
+repo_url: https://github.com/noa-nix/noa
+repo_name: noa-nix/noa
+copyright: noa is an independent community project. It is not affiliated with the NixOS Foundation.
+theme:
+  name: material
+  custom_dir: website
+  font: false # nothing is loaded from other servers
+  logo: assets/ark.svg
+  favicon: assets/icon.svg
+  features: [navigation.tabs, navigation.footer, content.code.copy, search.suggest]
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+extra_css: [assets/site.css]
+markdown_extensions:
+  - admonition
+  - toc: { permalink: true }
+  - pymdownx.highlight
+  - pymdownx.superfences
+nav:
+  - Home: index.md
+  - Installation: installation.md
+  - Using noa: usage.md
+  - Your own commands: own-commands.md
+  - Configuration: configuration.md
+  - How it works: how-it-works.md
