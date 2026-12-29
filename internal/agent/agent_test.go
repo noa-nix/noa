@@ -7,10 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type fake struct {
@@ -130,12 +134,12 @@ func TestParseClaude(t *testing.T) {
 }
 
 func TestToolServerNeedsToken(t *testing.T) {
-	url, _, stop, err := serveTools([]Tool{echo})
+	srv, err := serveTools([]Tool{echo})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stop()
-	resp, err := http.Post(url, "application/json", strings.NewReader("{}"))
+	defer srv.Close()
+	resp, err := http.Post(srv.url, "application/json", strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +147,55 @@ func TestToolServerNeedsToken(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Error(resp.Status)
 	}
+}
+
+func TestAnAnswerWithoutToolsDoesNotCount(t *testing.T) {
+	dir := t.TempDir()
+	runs := filepath.Join(dir, "runs")
+	script := "#!/bin/sh\necho run >> '" + runs + "'\necho '{\"result\":\"I have no tools.\"}'\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	c := &Chain{Providers: []Provider{Claude{}, &fake{name: "b", out: "b"}}}
+	out, err := c.Answer(t.Context(), Request{History: []Message{{User: true, Text: "hi"}}, Tools: []Tool{echo}})
+	if err != nil || out != "b" {
+		t.Errorf("%q %v", out, err)
+	}
+	if data, _ := os.ReadFile(runs); strings.Count(string(data), "run") != 2 {
+		t.Errorf("Claude did not get a second chance: %q", data)
+	}
+}
+
+func TestToolServerNoticesTheConnection(t *testing.T) {
+	srv, err := serveTools([]Tool{echo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	if err := srv.reached(); !errors.Is(err, errNoTools) {
+		t.Error(err)
+	}
+	client := &http.Client{Transport: bearer(srv.token)}
+	s, err := mcp.NewClient(&mcp.Implementation{Name: "t"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: srv.url, HTTPClient: client}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.ListTools(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.reached(); err != nil {
+		t.Error(err)
+	}
+}
+
+type bearer string
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+string(b))
+	return http.DefaultTransport.RoundTrip(r)
 }
 
 func TestFreeOnlyKeepsPaidProvidersForLater(t *testing.T) {

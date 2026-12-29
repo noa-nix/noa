@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -56,11 +57,11 @@ func (c Claude) Answer(ctx context.Context, r Request) (string, error) {
 	if err != nil {
 		return "", errors.New("Claude Code is not installed")
 	}
-	url, token, stop, err := serveTools(r.Tools)
+	srv, err := serveTools(r.Tools)
 	if err != nil {
 		return "", err
 	}
-	defer stop()
+	defer srv.Close()
 	dir, err := os.MkdirTemp("", "noa-claude-")
 	if err != nil {
 		return "", err
@@ -68,7 +69,7 @@ func (c Claude) Answer(ctx context.Context, r Request) (string, error) {
 	defer os.RemoveAll(dir)
 	// A private file, because other users can see command lines
 	conf, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"noa": map[string]any{
-		"type": "http", "url": url, "headers": map[string]string{"Authorization": "Bearer " + token},
+		"type": "http", "url": srv.url, "headers": map[string]string{"Authorization": "Bearer " + srv.token},
 	}}})
 	if err != nil {
 		return "", err
@@ -85,7 +86,11 @@ func (c Claude) Answer(ctx context.Context, r Request) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
-	return parseClaude(stdout.Bytes(), stderr.String(), runErr)
+	out, err := parseClaude(stdout.Bytes(), stderr.String(), runErr)
+	if err == nil {
+		err = srv.reached()
+	}
+	return out, err
 }
 
 // parseClaude reads the result. Failures come with subtype "success", so only
@@ -127,9 +132,38 @@ func transcript(history []Message) string {
 	return b.String()
 }
 
-// serveTools offers the tools on a loopback port protected by a random token.
-func serveTools(tools []Tool) (url, token string, stop func(), err error) {
+// toolServer offers noa's tools on a loopback port protected by a random token.
+type toolServer struct {
+	url, token string
+	listed     atomic.Bool // the provider has seen the tools
+	http       *http.Server
+}
+
+var errNoTools = errors.New("it could not connect to noa's tools")
+
+// reached returns an error if the provider answered without noa's tools: it
+// then only knows that it cannot do anything.
+func (s *toolServer) reached() error {
+	if s.listed.Load() {
+		return nil
+	}
+	return errNoTools
+}
+
+func (s *toolServer) Close() { s.http.Close() }
+
+func serveTools(tools []Tool) (*toolServer, error) {
+	s := &toolServer{token: rand.Text()}
+	s.listed.Store(len(tools) == 0)
 	srv := mcp.NewServer(&mcp.Implementation{Name: "noa", Version: "0"}, nil)
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" {
+				s.listed.Store(true)
+			}
+			return next(ctx, method, req)
+		}
+	})
 	for _, t := range tools {
 		srv.AddTool(&mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Schema()},
 			func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -142,17 +176,17 @@ func serveTools(tools []Tool) (url, token string, stop func(), err error) {
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return "", "", nil, err
+		return nil, err
 	}
-	token = rand.Text()
+	s.url = "http://" + ln.Addr().String()
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
-	hs := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+token {
+	s.http = &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+s.token {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		h.ServeHTTP(w, r)
 	})}
-	go hs.Serve(ln) //nolint:errcheck // ends with ErrServerClosed
-	return "http://" + ln.Addr().String(), token, func() { hs.Close() }, nil
+	go s.http.Serve(ln) //nolint:errcheck // ends with ErrServerClosed
+	return s, nil
 }

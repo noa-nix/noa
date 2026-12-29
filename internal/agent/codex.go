@@ -145,17 +145,17 @@ func (c Codex) Answer(ctx context.Context, r Request) (string, error) {
 		return "", errors.New("noa can only use a Codex that was installed with Nix")
 	}
 
-	url, token, stop, err := serveTools(r.Tools)
+	srv, err := serveTools(r.Tools)
 	if err != nil {
 		return "", err
 	}
-	defer stop()
+	defer srv.Close()
 	dir, err := os.MkdirTemp("", "noa-codex-")
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	for name, text := range map[string]string{"system.md": r.System, "config.toml": codexConfig(url), "empty": ""} {
+	for name, text := range map[string]string{"system.md": r.System, "config.toml": codexConfig(srv.url), "empty": ""} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			return "", err
 		}
@@ -167,7 +167,7 @@ func (c Codex) Answer(ctx context.Context, r Request) (string, error) {
 	run := func(stdin string, args ...string) (stdout, stderr string, err error) {
 		all := append(append(slices.Clone(sandbox), bin), args...)
 		cmd := exec.CommandContext(ctx, all[0], all[1:]...)
-		cmd.Env = codexEnv(os.Environ(), token)
+		cmd.Env = codexEnv(os.Environ(), srv.token)
 		cmd.Stdin = strings.NewReader(stdin)
 		proc.Contain(cmd)
 		var o, e bytes.Buffer
@@ -188,7 +188,11 @@ func (c Codex) Answer(ctx context.Context, r Request) (string, error) {
 		args = append(args, "--model", c.Model)
 	}
 	out, errs, err := run(transcript(r.History), append(args, "-")...)
-	return parseCodex(out, errs, err)
+	answer, err := parseCodex(out, errs, err)
+	if err == nil {
+		err = srv.reached()
+	}
+	return answer, err
 }
 
 // parseCodex reads the events. The last message is the answer.

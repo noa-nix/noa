@@ -108,6 +108,9 @@ func (c *Chain) Answer(ctx context.Context, r Request) (string, error) {
 			c.allowed[name] = true
 		}
 		out, err := p.Answer(ctx, r)
+		if errors.Is(err, errNoTools) && ctx.Err() == nil {
+			out, err = p.Answer(ctx, r) // usually the computer was just busy
+		}
 		if err == nil && strings.TrimSpace(out) == "" {
 			err = errors.New("the answer was empty")
 		}
