@@ -14,7 +14,7 @@ noa, the NixOS Agent, looks after a NixOS computer in plain language. You say wh
 noa is an independent community project. It is not affiliated with the NixOS Foundation.
 
 !!! warning
-    noa is under development. It works on a flake-based configuration in a Git repository, and commits to it.
+    noa is under development. It changes your configuration and commits to it.
 
 ## Installation
 
@@ -24,7 +24,7 @@ You can try noa without installing it. With `--dry-run` it changes nothing:
 nix run github:noa-nix/noa -- --dry-run "which programs do I have for editing photos?"
 ```
 
-To install it, add it to the `flake.nix` of your configuration:
+If your configuration has no `flake.nix` yet, noa [sets that up for you](./docs/installation.md#from-a-new-nixos). Otherwise add it to the `flake.nix` of your configuration:
 
 ```nix
 {

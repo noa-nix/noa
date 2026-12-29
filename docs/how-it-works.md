@@ -15,7 +15,12 @@ noa never pushes, and it neither shows encrypted files (Git filters such as git-
 
 ## Root Rights
 
-Run noa as your normal user, not with `sudo`. Preparing, checking, building and committing a change need no root rights. noa calls `sudo` only for `nixos-rebuild switch`: after you agreed to a change or a rollback, and to return to the previous system if activating fails. `sudo` asks for your password as usual. The AI cannot call it.
+Run noa as your normal user, not with `sudo`. Preparing, checking and building a change need no root rights. noa calls `sudo` only after you agreed, for these steps:
+
+- to save and commit a change, if your configuration belongs to root. If not, noa saves it as your user.
+- to switch to the new system with `nixos-rebuild switch`, and back if activating fails
+
+`sudo` asks for your password as usual. The AI cannot call it.
 
 !!! warning
     If you allow `nixos-rebuild` without a password, every program that runs as your user can activate any system and so become root. noa then switches right after your yes.

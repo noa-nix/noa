@@ -76,7 +76,7 @@ func (s *Session) resolve(path string, change bool) (string, error) {
 	if s.Repo.Protected(path) {
 		return "", fmt.Errorf("%s is encrypted; you can neither read nor change it", path)
 	}
-	if change && (path == "flake.lock" || filepath.Base(path) == ".gitattributes" || strings.HasPrefix(path, ".git/")) {
+	if change && (path == s.Repo.Lock() || filepath.Base(path) == ".gitattributes" || strings.HasPrefix(path, ".git/")) {
 		return "", fmt.Errorf("%s cannot be changed", path)
 	}
 	// A link could lead to an encrypted file or out of the copy
@@ -219,7 +219,7 @@ type pkg struct {
 // or makes it, which takes a while.
 func kept[T any](s *Session, name, what string, make func() (T, error)) (T, error) {
 	var list T
-	lock, err := os.ReadFile(filepath.Join(s.base, "flake.lock"))
+	lock, err := os.ReadFile(filepath.Join(s.base, s.Repo.Lock()))
 	if err != nil {
 		return list, err
 	}
@@ -250,7 +250,7 @@ func (s *Session) packages(ctx context.Context) ([]pkg, error) {
 		return s.index, nil
 	}
 	index, err := kept(s, "packages", "programs", func() ([]pkg, error) {
-		out, err := s.Run.Run(ctx, nil, "nix", "search", "--json", "--inputs-from", "path:"+s.base, "nixpkgs", "^")
+		out, err := s.Run.Run(ctx, nil, "nix", "search", "--json", "--inputs-from", s.Repo.Flake(s.base), "nixpkgs", "^")
 		if err != nil {
 			return nil, err
 		}

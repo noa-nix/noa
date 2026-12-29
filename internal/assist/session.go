@@ -74,7 +74,7 @@ func New(root, host, tmp, cache string) (*Session, error) {
 }
 
 func (s *Session) attr(dir, path string) string {
-	return fmt.Sprintf("path:%s#nixosConfigurations.%q.config.%s", dir, s.Host, path)
+	return fmt.Sprintf("%s#nixosConfigurations.%q.config.%s", s.Repo.Flake(dir), s.Host, path)
 }
 
 func fingerprint(files []repo.Change) [32]byte {
@@ -205,7 +205,7 @@ func (s *Session) logged(ctx context.Context, t *nix.Tracker, args ...string) (s
 // Sources in stale did not answer, so there may be more.
 func (s *Session) UpdateInputs(ctx context.Context, inputs []string) (moved string, stale nix.Stale, err error) {
 	s.Notify("Looking for updates")
-	lock := filepath.Join(s.Copy.Dir, "flake.lock")
+	lock := filepath.Join(s.Copy.Dir, s.Repo.Lock())
 	before, err := os.ReadFile(lock)
 	if err != nil {
 		return "", stale, err
@@ -216,7 +216,7 @@ func (s *Session) UpdateInputs(ctx context.Context, inputs []string) (moved stri
 	for {
 		t := nix.NewTracker()
 		t.OnSource = func(name string) { s.Notify("Looking at " + name) }
-		args := append([]string{"flake", "update", "--warn-dirty", "--flake", "path:" + s.Copy.Dir}, inputs...)
+		args := append([]string{"flake", "update", "--warn-dirty", "--flake", s.Repo.Flake(s.Copy.Dir)}, inputs...)
 		if _, err := s.logged(ctx, t, args...); err != nil {
 			return "", stale, err
 		}
@@ -241,7 +241,7 @@ func (s *Session) UpdateInputs(ctx context.Context, inputs []string) (moved stri
 	if err != nil {
 		return "", stale, err
 	}
-	if err := os.WriteFile(filepath.Join(s.base, "flake.lock"), after, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.base, s.Repo.Lock()), after, 0o600); err != nil {
 		return "", stale, err
 	}
 	changes, _, err := nix.CompareLocks(before, after)
@@ -287,7 +287,7 @@ func (s *Session) withGH(ctx context.Context) context.Context {
 
 // Sources lists the inputs and the age of their versions in use.
 func (s *Session) Sources(inputs []string) ([]nix.Source, error) {
-	lock, err := os.ReadFile(filepath.Join(s.Copy.Dir, "flake.lock"))
+	lock, err := os.ReadFile(filepath.Join(s.Copy.Dir, s.Repo.Lock()))
 	if err != nil {
 		return nil, err
 	}

@@ -65,7 +65,7 @@ func commit(t *testing.T, c *Copy) (*Commit, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c.Commit(ch, "noa: test")
+	return c.Commit(Writer{}, ch, "noa: test")
 }
 
 func TestCommitOnlyOwnChanges(t *testing.T) {
@@ -176,17 +176,17 @@ func TestRevert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Revert([]string{first.Hash()}); err == nil || !strings.Contains(err.Error(), "flake.nix") {
+	if _, err := r.Revert([]string{first.Hash.String()}); err == nil || !strings.Contains(err.Error(), "flake.nix") {
 		t.Errorf("a later change to the same file must not get lost: %v", err)
 	}
-	ch, err := r.Revert([]string{second.Hash(), first.Hash()})
+	ch, err := r.Revert([]string{second.Hash.String(), first.Hash.String()})
 	if err != nil || len(ch) != 3 {
 		t.Fatalf("%v %v", ch, err)
 	}
 	if c, err = r.Copy(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Commit(ch, "noa: undo"); err != nil {
+	if _, err := c.Commit(Writer{}, ch, "noa: undo"); err != nil {
 		t.Fatal(err)
 	}
 	if got := run(t, r.Root, "diff", "--stat", "HEAD", "HEAD~3"); got != "" {
@@ -197,7 +197,7 @@ func TestRevert(t *testing.T) {
 	}
 	run(t, r.Root, "checkout", "-q", "HEAD~3")
 	run(t, r.Root, "switch", "-qc", "other")
-	if _, err := r.Revert([]string{first.Hash()}); err == nil {
+	if _, err := r.Revert([]string{first.Hash.String()}); err == nil {
 		t.Error("the commit is on another branch")
 	}
 }

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -421,7 +423,14 @@ func (a *app) converse(ctx context.Context, message string, fixed bool) error {
 		if a.fixing {
 			name = "Looking for a fix"
 		}
-		answer, checked, err := a.think(ctx, name, message)
+		var answer string
+		var checked *assist.Checked
+		var err error
+		if message == "" { // noa itself has prepared something
+			checked, err = a.session.Check(ctx)
+		} else {
+			answer, checked, err = a.think(ctx, name, message)
+		}
 		if errors.Is(err, agent.ErrNoProvider) && fixed {
 			a.Note("No AI service is available, so here are just the facts.")
 			if checked, err = a.session.Check(ctx); err == nil && len(checked.Files) == 0 {
@@ -719,7 +728,7 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 	var commit *repo.Commit
 	var err error
 	if len(c.Files) > 0 {
-		commit, err = a.session.Copy.Commit(c.Files, "noa: "+string(title)+"\n")
+		commit, err = a.session.Copy.Commit(a.writer(ctx), c.Files, "noa: "+string(title)+"\n")
 	}
 	if err != nil {
 		p.Do(func() { p.save.End(ui.Failed, "did not work") })
@@ -788,25 +797,65 @@ func (a *app) restart() {
 	}
 }
 
-// sudo runs a command as root. The screen stays unless a password is needed.
+// sudo runs a command as root and collects what it says.
 func (a *app) sudo(ctx context.Context, out *bytes.Buffer, name string, args ...string) error {
+	return asRoot(ctx, a.UI, nil, out, out, name, args...)
+}
+
+// asRoot runs a command with sudo. The screen stays unless a password is needed.
+func asRoot(ctx context.Context, u *ui.UI, in []byte, stdout, stderr *bytes.Buffer, sudo string, args ...string) error {
 	run := func(args ...string) (string, error) {
-		var part bytes.Buffer
-		cmd := exec.CommandContext(ctx, name, args...)
-		cmd.Stdout, cmd.Stderr = &part, &part
+		var o, e bytes.Buffer
+		cmd := exec.CommandContext(ctx, sudo, args...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(in), &o, &e
+		if stdout == stderr {
+			cmd.Stderr = &o // in the order in which it was said
+		}
 		cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 		err := cmd.Run()
-		return part.String(), err
+		text := o.String() + e.String()
+		if err == nil || !refused(text) {
+			stdout.Write(o.Bytes())
+			stderr.Write(e.Bytes())
+		}
+		return text, err
 	}
 	text, err := run(append([]string{"-n"}, args...)...)
-	if err != nil && strings.HasPrefix(text, "sudo: ") && strings.Contains(text, "required") {
-		resume := a.Pause()
-		text, err = run(args...) // asks on the terminal
+	if err != nil && refused(text) {
+		resume := u.Pause()
+		_, err = run(args...) // asks on the terminal
 		resume()
+		if err != nil && stderr.Len()+stdout.Len() == 0 {
+			err = errors.New("sudo did not accept the password")
+		}
 	}
-	out.WriteString(text)
 	return err
 }
+
+func refused(text string) bool {
+	return strings.HasPrefix(text, "sudo: ") && strings.Contains(text, "required")
+}
+
+// writer saves in the configuration, as root if it belongs to root.
+func (a *app) writer(ctx context.Context) repo.Writer { return writer(ctx, a.UI) }
+
+func writer(ctx context.Context, u *ui.UI) repo.Writer {
+	return repo.Writer{AsRoot: func(order []byte) ([]byte, error) {
+		self, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		var out, problem bytes.Buffer
+		// Stopping halfway would leave it half saved
+		if err := asRoot(context.WithoutCancel(ctx), u, order, &out, &problem, "sudo", self, carryOut); err != nil {
+			return nil, errors.New(cmp.Or(strings.TrimSpace(problem.String()), err.Error()))
+		}
+		return out.Bytes(), nil
+	}}
+}
+
+// carryOut is the hidden command with which noa saves as root.
+const carryOut = "carry-out-as-root"
 
 func items(c *assist.Checked) int { return len(c.Plan.Fetch) + len(c.Plan.Build) }
 
@@ -847,7 +896,7 @@ func rows(c *assist.Checked) []ui.Row {
 	for _, f := range c.Files {
 		what := "Changed file"
 		switch {
-		case f.Path == "flake.lock" || c.ByNOA:
+		case filepath.Base(f.Path) == "flake.lock" || c.ByNOA && f.Before != nil:
 			continue
 		case f.Before == nil:
 			what = "New file"
@@ -882,7 +931,7 @@ func (a *app) details(c *assist.Checked) {
 		a.Note(c.Describe(1000))
 	}
 	for _, f := range c.Files {
-		if f.Path == "flake.lock" {
+		if filepath.Base(f.Path) == "flake.lock" {
 			if !c.ByNOA {
 				a.Note(c.Describe(1000))
 			}

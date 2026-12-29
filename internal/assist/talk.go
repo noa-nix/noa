@@ -57,6 +57,9 @@ const Repair = "Repair it, then give the user the complete answer again without 
 // configuration was changed and is valid.
 func (t *Talk) Say(ctx context.Context, text string) (string, *Checked, error) {
 	system := fmt.Sprintf(rules, t.Session.Host)
+	if sub := t.Session.Repo.Sub; sub != "" {
+		system += "\n\nThe flake of this computer is in the folder " + sub + "."
+	}
 	if t.Extra != "" {
 		system += "\n\nInstructions from the user for every request:\n" + t.Extra
 	}

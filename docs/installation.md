@@ -2,22 +2,90 @@
 
 ## Overview
 
-noa works on a flake-based configuration that is kept in a Git repository. Here you add it to that configuration.
+noa works on a flake-based configuration that is kept in a Git repository. If yours is not like that yet, noa sets it up for you. Which way is yours depends on your configuration:
+
+| Your configuration | What to do |
+| --- | --- |
+| Only `configuration.nix`, as after installing NixOS | [From a new NixOS](#from-a-new-nixos) |
+| It has a `flake.nix` | [Add noa to your flake](#add-noa-to-your-flake) |
 
 !!! warning
-    noa is under development. It works on a flake-based configuration in a Git repository, and commits to it.
+    noa is under development. It changes your configuration and commits to it.
 
-## Try It First
+## From a New NixOS
 
-You can run noa without installing it. With `--dry-run` it changes nothing:
+You need no knowledge of flakes for this. A freshly installed NixOS keeps its configuration in `/etc/nixos`, where it belongs to root, and gets its programs through channels.
+
+### 1. Install an AI Service
+
+By default, noa uses Claude Code with your Claude subscription. For [other services](./configuration.md), skip this step. Open your configuration:
+
+```bash
+sudo nano /etc/nixos/configuration.nix
+```
+
+Add these lines before the last `}`. If there already is a list `environment.systemPackages`, add the two programs to it instead:
+
+```nix
+  nixpkgs.config.allowUnfree = true; # Claude Code is not free software
+  environment.systemPackages = with pkgs; [ git claude-code ];
+```
+
+Activate this, then start Claude Code once and sign in:
+
+```bash
+sudo nixos-rebuild switch
+claude
+```
+
+### 2. Start noa
+
+Flakes are switched off in a new NixOS, so the first command has to allow them:
+
+```bash
+nix --extra-experimental-features "nix-command flakes" run github:noa-nix/noa -- "install htop"
+```
+
+noa sees that your configuration has no flake yet and offers to change that. If you agree, it does the following:
+
+1. It puts `/etc/nixos` under Git as it is, so that you can always go back to that state.
+2. It adds a `flake.nix`, which uses your `configuration.nix`, keeps your version of NixOS and installs noa.
+3. It checks the result. If something in your configuration does not fit a flake, such as `<home-manager/nixos>`, the AI adapts it.
+4. It shows you what changes and asks again before it activates anything.
+
+noa itself is built on your computer the first time, which takes a few minutes.
+
+Because `/etc/nixos` belongs to root, `sudo` asks for your password when noa saves. If you say no at the end, noa removes the Git repository again.
+
+!!! warning
+    Nix copies a flake-based configuration to `/nix/store`, where all users of the computer can read it. Your configuration must not contain passwords in plain text. noa leaves out files that not everybody may read.
+
+### 3. Use It
+
+From now on, `noa` is installed:
+
+```bash
+noa "install htop"
+```
+
+A few things are different with a flake:
+
+| Before | Now |
+| --- | --- |
+| `sudo nixos-rebuild switch --upgrade` or `nix-channel --update` | `noa update` |
+| `sudo nixos-rebuild switch` | The same. It finds `flake.nix` by itself |
+| `system.autoUpgrade` | Does not update a flake like this. Use `noa update` |
+| New files are used right away | Nix only sees new files after `git add` |
+
+## Add noa to Your Flake
+
+You can try noa without installing it. With `--dry-run` it changes nothing:
 
 ```bash
 nix run github:noa-nix/noa -- --dry-run "which programs do I have for editing photos?"
 ```
 
-## Install It
-
-Add noa to the `flake.nix` of your configuration:
+To install it, add it to your `flake.nix`:
 
 ```nix
 {
@@ -34,19 +102,28 @@ Add noa to the `flake.nix` of your configuration:
 }
 ```
 
-noa expects your configuration in `/etc/nixos`, unless you [set another place](./configuration.md). For requests in plain language it needs an AI service, by default an installed and signed-in Claude Code.
-
-Your user must be able to write to that folder, because noa edits and commits there without root rights. If it belongs to root, move the configuration to your home directory and set that place, or give the folder to your user.
-
 Then rebuild the system once by hand:
 
 ```bash
 sudo nixos-rebuild switch --flake /etc/nixos#<host-name>
 ```
 
-From then on `noa` shows how your computer is doing and takes requests.
+For requests in plain language noa needs an AI service, by default an installed and signed-in Claude Code.
+
+## Where Your Configuration Is
+
+noa looks in `/etc/nixos`, unless you [set another place](./configuration.md). It follows links and finds a flake in a subfolder of a repository, for example in your dotfiles.
+
+| Place | What it means |
+| --- | --- |
+| `/etc/nixos`, owned by root | The default of NixOS. Only somebody with the password can change your configuration |
+| A folder in your home directory | Easier to edit, but every program that runs as your user can change it too. Look at the changes before you rebuild |
+
+!!! note
+    Do not make `/etc/nixos` itself writable for a group. NixOS resets the permissions of that folder at every start.
 
 ## See Also
 
 - [Using noa](./usage.md)
 - [Configuration](./configuration.md)
+- [How it works](./how-it-works.md)

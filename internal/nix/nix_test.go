@@ -209,3 +209,11 @@ func TestGenerations(t *testing.T) {
 		t.Errorf("%+v %v", g, err)
 	}
 }
+
+func TestFlakesAreTurnedOn(t *testing.T) {
+	t.Setenv("NIX_CONFIG", "cores = 2")
+	out, err := Exec{}.Run(WithEnv(t.Context(), "NIX_CONFIG=cores = 3"), nil, "sh", "-c", "echo \"$NIX_CONFIG\"")
+	if want := "cores = 3\nextra-experimental-features = nix-command flakes\n"; err != nil || out != want {
+		t.Errorf("%q %v", out, err)
+	}
+}

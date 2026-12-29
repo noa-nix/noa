@@ -59,7 +59,7 @@ func remember(system, title string, commit *repo.Commit) {
 	known := remembered()
 	note := applied{Path: system, Title: title}
 	if commit != nil {
-		note.Commit = commit.Hash()
+		note.Commit = commit.Hash.String()
 	}
 	known[all[now].Number] = note
 	if data, err := json.Marshal(known); err == nil {

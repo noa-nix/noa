@@ -18,7 +18,7 @@
       });
       checks = each (
         system:
-        nixpkgs.lib.genAttrs [ "activation" "secrets" ] (
+        nixpkgs.lib.genAttrs [ "activation" "password" "secrets" ] (
           part:
           nixpkgs.legacyPackages.${system}.callPackage ./nix/test.nix {
             inherit part;

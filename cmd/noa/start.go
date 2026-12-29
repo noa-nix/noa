@@ -53,7 +53,7 @@ func search(ctx context.Context, cfg *config.Config, cache string) (w waiting, c
 	if err != nil {
 		return w, false, err
 	}
-	lock, err := os.ReadFile(filepath.Join(cfg.Repo, "flake.lock"))
+	lock, err := os.ReadFile(filepath.Join(r.Root, r.Lock()))
 	if err != nil {
 		return w, false, err
 	}
@@ -174,7 +174,9 @@ func overview(ctx context.Context, u *ui.UI, cfg *config.Config, commands map[st
 	} else {
 		restart.End(ui.Done, "not needed")
 	}
-	if text, fine := saved(cfg.Repo); fine {
+	if place, err := repo.Look(cfg.Repo); err == nil && place.Kind != repo.Ready {
+		config.End(ui.Notice, "noa has to set up something first, and asks at your first request")
+	} else if text, fine := saved(cfg.Repo); fine {
 		config.End(ui.Done, text)
 	} else {
 		config.End(ui.Notice, assist.Printable(text))

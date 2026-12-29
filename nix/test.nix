@@ -129,8 +129,9 @@ testers.runNixOSTest {
       users.users.alice = {
         isNormalUser = true;
         extraGroups = [ "wheel" ];
+        password = "correct-horse";
       };
-      security.sudo.extraRules = [
+      security.sudo.extraRules = lib.optionals (part != "password") [
         {
           users = [ "alice" ];
           commands = [
@@ -232,6 +233,52 @@ testers.runNixOSTest {
             out = noa("host.nix := warn", "y")
             assert "It is active, but something did not start" in out, out
             machine.succeed("grep warn /etc/marker")
+    '';
+    # A usual NixOS: sudo asks, and the configuration may belong to root
+    password = ''
+        with subtest("sudo asks for the password"):
+            before = state()
+            out = noa("host.nix := good", "y", "correct-horse")
+            assert "Done. It is active" in out, out
+            machine.succeed("grep good /etc/marker")
+            assert commits() == before[0] + 1
+
+        with subtest("without the password the change is taken back"):
+            before = state()
+            out = noa("host.nix := warn", "y", "wrong", "wrong", "wrong")
+            assert "the change was taken back" in out, out
+            assert state() == before, (state(), before)
+            assert alice("git -C config status --short") == ""
+
+        with subtest("a configuration of root is saved with sudo"):
+            machine.succeed("chown -R root:root /home/alice/config")
+            machine.succeed("git config --system safe.directory '*'")
+            before = state()
+            out = noa("host.nix := warn", "y", "wrong", "wrong", "wrong")
+            assert "nothing was changed" in out, out
+            assert state() == before, (state(), before)
+            out = noa("host.nix := warn", "y", "correct-horse")
+            assert "It is active, but something did not start" in out, out
+            machine.succeed("grep warn /etc/marker")
+            assert commits() == before[0] + 1
+            assert machine.succeed("git -C /home/alice/config status --short") == ""
+            assert machine.succeed("find /home/alice/config ! -user root") == ""
+            machine.succeed("git -C /home/alice/config log -1 --format=%an | grep Alice")
+
+        with subtest("root takes a failed change back, too"):
+            before = state()
+            out = noa("host.nix := bad", "y", "correct-horse")
+            assert "the change was taken back" in out, out
+            assert state() == before, (state(), before)
+            assert machine.succeed("git -C /home/alice/config status --short") == ""
+
+        with subtest("noa puts a flake without Git under Git"):
+            machine.succeed("cd /home/alice/config && rm -r .git .gitattributes")
+            out = noa("host.nix := good", "S", "correct-horse", "y")
+            assert "Done. It is active" in out, out
+            machine.succeed("grep good /etc/marker")
+            assert commits() == 2
+            assert machine.succeed("find /home/alice/config ! -user root") == ""
     '';
     secrets = ''
         with subtest("secrets cannot leave before approval"):

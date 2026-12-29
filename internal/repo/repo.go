@@ -16,36 +16,56 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/go-git/go-billy/v5/osfs"
 	git "github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/format/gitattributes"
 	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/storage/filesystem"
 )
 
 // Repo is the user's configuration repository.
 type Repo struct {
-	Root  string
+	Root  string // the top folder
+	Sub   string // the folder of the flake below that, or empty
 	git   *git.Repository
 	attrs gitattributes.Matcher
 }
 
-// Open opens the repository at root.
-func Open(root string) (*Repo, error) {
-	g, err := git.PlainOpen(root)
+// Open opens the repository that contains dir, the folder of the flake.
+func Open(dir string) (*Repo, error) {
+	g, err := open(dir)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not a Git repository: %w", root, err)
+		return nil, fmt.Errorf("%s is not a Git repository: %w", dir, err)
 	}
+	tree, err := g.Worktree()
+	if err != nil {
+		return nil, err
+	}
+	root := tree.Filesystem.Root()
+	sub, err := filepath.Rel(root, dir)
+	if err != nil {
+		return nil, err
+	}
+	if sub == "." {
+		sub = ""
+	}
+	attrs, err := attributes(root)
+	if err != nil {
+		return nil, err
+	}
+	return &Repo{Root: root, Sub: sub, git: g, attrs: attrs}, nil
+}
+
+func attributes(root string) (gitattributes.Matcher, error) {
 	patterns, err := gitattributes.ReadPatterns(osfs.New(root), nil)
 	if err != nil {
 		return nil, fmt.Errorf("reading .gitattributes: %w", err)
 	}
-	return &Repo{Root: root, git: g, attrs: gitattributes.NewMatcher(patterns)}, nil
+	return gitattributes.NewMatcher(patterns), nil
 }
 
 // Protected reports whether Git stores the file differently from what is on
@@ -317,18 +337,28 @@ func (c *Copy) unchanged() error {
 
 // Commit is a commit made by noa that can still be taken back.
 type Commit struct {
-	ID       string
-	hash     plumbing.Hash
-	parent   plumbing.Hash
-	branch   plumbing.ReferenceName
-	changes  []Change
-	repo     *Repo
-	oldIndex *index.Index
+	ID string
+	saved
+	repo   *Repo
+	writer Writer
 }
 
 // Commit writes the changes to the repository and commits them alone. Other
 // uncommitted or staged work of the user stays as it is.
-func (c *Copy) Commit(changes []Change, message string) (*Commit, error) {
+func (c *Copy) Commit(w Writer, changes []Change, message string) (*Commit, error) {
+	name, email, err := identity(c.repo.git)
+	if err != nil {
+		return nil, err
+	}
+	done, err := w.do(&order{Do: "commit", Root: c.repo.Root, Name: name, Email: email, Message: message,
+		Head: c.head, Sums: c.sums, Changes: changes})
+	if err != nil {
+		return nil, err
+	}
+	return &Commit{ID: done.Hash.String()[:7], saved: *done, repo: c.repo, writer: w}, nil
+}
+
+func (c *Copy) commit(changes []Change, message string, author *object.Signature) (*saved, error) {
 	r := c.repo
 	if _, err := os.Stat(filepath.Join(r.Root, ".git", "index.lock")); err == nil {
 		return nil, errors.New("another Git command is running in the repository")
@@ -364,10 +394,6 @@ func (c *Copy) Commit(changes []Change, message string) (*Commit, error) {
 			return nil, fmt.Errorf("%s is new and not committed yet; commit it first", ch.Path)
 		}
 	}
-	author, err := r.author()
-	if err != nil {
-		return nil, err
-	}
 
 	idx, err := r.git.Storer.Index()
 	if err != nil {
@@ -375,7 +401,7 @@ func (c *Copy) Commit(changes []Change, message string) (*Commit, error) {
 	}
 	old := *idx
 	old.Entries = slices.Clone(idx.Entries)
-	res := &Commit{parent: head.Hash(), branch: head.Name(), changes: changes, repo: r, oldIndex: &old}
+	res := &saved{Parent: head.Hash(), Branch: head.Name(), Changes: changes, OldIndex: &old}
 
 	tree := parent.TreeHash
 	for _, ch := range changes {
@@ -394,15 +420,9 @@ func (c *Copy) Commit(changes []Change, message string) (*Commit, error) {
 		}
 		setEntry(idx, ch, blob, mode)
 	}
-	commit := &object.Commit{Author: *author, Committer: *author, Message: message, TreeHash: tree, ParentHashes: []plumbing.Hash{head.Hash()}}
-	obj := r.git.Storer.NewEncodedObject()
-	if err := commit.Encode(obj); err != nil {
+	if res.Hash, err = r.record(tree, []plumbing.Hash{head.Hash()}, author, message); err != nil {
 		return nil, err
 	}
-	if res.hash, err = r.git.Storer.SetEncodedObject(obj); err != nil {
-		return nil, err
-	}
-	res.ID = res.hash.String()[:7]
 
 	if err := r.write(changes, false); err != nil {
 		return nil, errors.Join(err, r.write(changes, true))
@@ -410,15 +430,22 @@ func (c *Copy) Commit(changes []Change, message string) (*Commit, error) {
 	if err := r.git.Storer.SetIndex(idx); err != nil {
 		return nil, errors.Join(err, r.write(changes, true))
 	}
-	ref := plumbing.NewHashReference(head.Name(), res.hash)
+	ref := plumbing.NewHashReference(head.Name(), res.Hash)
 	if err := r.git.Storer.CheckAndSetReference(ref, head); err != nil {
-		return nil, errors.Join(err, res.restore())
+		return nil, errors.Join(err, r.restore(res))
 	}
 	return res, nil
 }
 
-// Hash identifies the commit for good.
-func (c *Commit) Hash() string { return c.hash.String() }
+// record stores a commit without making it the current one.
+func (r *Repo) record(tree plumbing.Hash, parents []plumbing.Hash, author *object.Signature, message string) (plumbing.Hash, error) {
+	c := &object.Commit{Author: *author, Committer: *author, Message: message, TreeHash: tree, ParentHashes: parents}
+	obj := r.git.Storer.NewEncodedObject()
+	if err := c.Encode(obj); err != nil {
+		return plumbing.ZeroHash, err
+	}
+	return r.keep(obj)
+}
 
 // Revert returns the changes that take back the commits, given newest first.
 // It fails if something changed in the same files since.
@@ -514,15 +541,20 @@ func (r *Repo) Revert(hashes []string) ([]Change, error) {
 
 // Undo takes the commit back, unless the user has moved on since.
 func (c *Commit) Undo() error {
-	ref := plumbing.NewHashReference(c.branch, c.parent)
-	if err := c.repo.git.Storer.CheckAndSetReference(ref, plumbing.NewHashReference(c.branch, c.hash)); err != nil {
-		return err
-	}
-	return c.restore()
+	_, err := c.writer.do(&order{Do: "undo", Root: c.repo.Root, Undo: &c.saved})
+	return err
 }
 
-func (c *Commit) restore() error {
-	return errors.Join(c.repo.git.Storer.SetIndex(c.oldIndex), c.repo.write(c.changes, true))
+func (r *Repo) undo(c *saved) error {
+	ref := plumbing.NewHashReference(c.Branch, c.Parent)
+	if err := r.git.Storer.CheckAndSetReference(ref, plumbing.NewHashReference(c.Branch, c.Hash)); err != nil {
+		return err
+	}
+	return r.restore(c)
+}
+
+func (r *Repo) restore(c *saved) error {
+	return errors.Join(r.git.Storer.SetIndex(c.OldIndex), r.write(c.Changes, true))
 }
 
 func (r *Repo) write(changes []Change, back bool) error {
@@ -548,6 +580,29 @@ func (r *Repo) write(changes []Change, back bool) error {
 	return nil
 }
 
+// keep stores an object. go-git lets only its owner read it, so that nobody
+// else could use the repository. Like Git, this gives it the usual permissions.
+func (r *Repo) keep(obj plumbing.EncodedObject) (plumbing.Hash, error) {
+	hash, err := r.git.Storer.SetEncodedObject(obj)
+	if err != nil {
+		return hash, err
+	}
+	s, ok := r.git.Storer.(*filesystem.Storage)
+	if !ok {
+		return hash, nil
+	}
+	dir, name := s.Filesystem().Root(), hash.String()
+	info, err := os.Stat(filepath.Join(dir, "HEAD"))
+	if err != nil {
+		return hash, err
+	}
+	err = os.Chmod(filepath.Join(dir, "objects", name[:2], name[2:]), info.Mode().Perm()&0o444)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil // it was there already, in a pack
+	}
+	return hash, err
+}
+
 func (r *Repo) store(t plumbing.ObjectType, data []byte) (plumbing.Hash, error) {
 	obj := r.git.Storer.NewEncodedObject()
 	obj.SetType(t)
@@ -561,7 +616,7 @@ func (r *Repo) store(t plumbing.ObjectType, data []byte) (plumbing.Hash, error) 
 	if err := w.Close(); err != nil {
 		return plumbing.ZeroHash, err
 	}
-	return r.git.Storer.SetEncodedObject(obj)
+	return r.keep(obj)
 }
 
 // replace returns the tree with one file set to blob, or removed if blob is zero.
@@ -610,7 +665,7 @@ func (r *Repo) replace(tree plumbing.Hash, path []string, blob plumbing.Hash, mo
 	if err := (&object.Tree{Entries: entries}).Encode(obj); err != nil {
 		return plumbing.ZeroHash, err
 	}
-	return r.git.Storer.SetEncodedObject(obj)
+	return r.keep(obj)
 }
 
 func setEntry(idx *index.Index, ch Change, blob plumbing.Hash, mode filemode.FileMode) {
@@ -620,15 +675,4 @@ func setEntry(idx *index.Index, ch Change, blob plumbing.Hash, mode filemode.Fil
 		idx.Entries = append(idx.Entries, &index.Entry{Name: ch.Path, Hash: blob, Mode: mode, Size: uint32(len(ch.After))})
 	}
 	slices.SortFunc(idx.Entries, func(a, b *index.Entry) int { return strings.Compare(a.Name, b.Name) })
-}
-
-func (r *Repo) author() (*object.Signature, error) {
-	cfg, err := r.git.ConfigScoped(config.GlobalScope)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.User.Name == "" || cfg.User.Email == "" {
-		return nil, errors.New("Git does not know your name and email yet (git config user.name, user.email)")
-	}
-	return &object.Signature{Name: cfg.User.Name, Email: cfg.User.Email, When: time.Now()}, nil
 }

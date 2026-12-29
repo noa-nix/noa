@@ -16,6 +16,7 @@ jobs:
           - packages.x86_64-linux.default
           - packages.x86_64-linux.website
           - checks.x86_64-linux.activation
+          - checks.x86_64-linux.password
           - checks.x86_64-linux.secrets
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -44,7 +44,7 @@ func isolated(args ...string) ([]string, error) {
 func (s *Session) byNOA(files []repo.Change) bool {
 	return !slices.ContainsFunc(files, func(f repo.Change) bool {
 		own, ok := s.own[f.Path]
-		return f.Path != "flake.lock" && (!ok || f.After == nil || !bytes.Equal(own, f.After))
+		return f.Path != s.Repo.Lock() && (!ok || f.After == nil || !bytes.Equal(own, f.After))
 	})
 }
 
@@ -73,7 +73,7 @@ func (s *Session) fetchInputs(ctx context.Context) error {
 	if s.fetched {
 		return nil
 	}
-	_, err := s.Run.Run(ctx, nil, "nix", "flake", "archive", "--json", "--no-write-lock-file", "path:"+s.base)
+	_, err := s.Run.Run(ctx, nil, "nix", "flake", "archive", "--json", "--no-write-lock-file", s.Repo.Flake(s.base))
 	s.fetched = err == nil
 	return err
 }

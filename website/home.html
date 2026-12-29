@@ -30,15 +30,15 @@
   </div></section>
   <section class="sea fits"><div class="wrap">
     <div>
-      <h2>Works with the flake you already have</h2>
+      <h2>Works with the configuration you already have</h2>
       <p>noa uses your configuration in <code>/etc/nixos</code>, or in another folder you choose. There is no second configuration to maintain.</p>
       <ul>
         <li>It edits the <code>.nix</code> files you already have.</li>
         <li>Each change becomes a normal Git commit on your computer. noa never pushes.</li>
-        <li>It runs as your normal user. Only switching to the new system needs <code>sudo</code>, and only after your yes. The AI cannot use it.</li>
+        <li>It runs as your normal user. It only uses <code>sudo</code> to save and switch, and only after your yes. The AI cannot use it.</li>
         <li>You can still edit and run <code>nixos-rebuild</code> by hand.</li>
       </ul>
-      <p>You need a flake-based configuration in a Git repository. <a href="{{ 'installation/' | url }}">Add noa to yours</a></p>
+      <p>No flake yet? noa turns your <code>configuration.nix</code> into one, if you agree. <a href="{{ 'installation/' | url }}">How to start</a></p>
     </div>
     <div class="term"><div class="bar"><b>/etc/nixos/flake.nix</b></div>
 <pre tabindex="0"><code>{

@@ -36,6 +36,18 @@ func Env(ctx context.Context) []string {
 	return slices.Clone(vars)
 }
 
+// withFlakes turns on what noa needs of Nix. It is off by default in NixOS.
+func withFlakes(env []string) []string {
+	const name = "NIX_CONFIG="
+	conf := ""
+	for _, kv := range env { // the last one counts
+		if v, ok := strings.CutPrefix(kv, name); ok {
+			conf = v + "\n"
+		}
+	}
+	return append(env, name+conf+"extra-experimental-features = nix-command flakes")
+}
+
 // Error is a command that failed.
 type Error struct {
 	Cmd    string
@@ -57,7 +69,7 @@ func (e *Error) Unwrap() error { return e.Err }
 func (Exec) Run(ctx context.Context, onLine func(string), name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	proc.Contain(cmd)
-	cmd.Env = append(cmd.Env, Env(ctx)...)
+	cmd.Env = withFlakes(append(cmd.Env, Env(ctx)...))
 	var stdout, tail bytes.Buffer
 	cmd.Stdout = &stdout
 	pr, pw := io.Pipe()

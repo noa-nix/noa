@@ -16,6 +16,7 @@ import (
 	"github.com/noa-nix/noa/internal/assist"
 	"github.com/noa-nix/noa/internal/command"
 	"github.com/noa-nix/noa/internal/config"
+	"github.com/noa-nix/noa/internal/repo"
 	"github.com/noa-nix/noa/internal/ui"
 )
 
@@ -57,6 +58,9 @@ func words(args []string) (rest []string, dry, help bool, err error) {
 }
 
 func run(ctx context.Context, u *ui.UI, args []string) error {
+	if len(args) == 1 && args[0] == carryOut {
+		return carryOutOrder()
+	}
 	args, dry, help, err := words(args)
 	if err != nil {
 		return err
@@ -68,6 +72,9 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	commands, broken := command.Load(cfg.CommandDirs...)
 	if broken != nil {
 		u.Error("Some commands cannot be used:\n" + broken.Error())
+	}
+	if place, err := repo.Look(cfg.Repo); err == nil {
+		cfg.Repo = place.Dir // without links
 	}
 	if len(args) == 1 && args[0] == "version" {
 		u.Note("noa " + version)
@@ -111,6 +118,11 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 		return err
 	}
 
+	place, err := prepare(ctx, u, cfg.Repo, dry)
+	if err != nil {
+		return err
+	}
+	defer place.cleanUp()
 	tmp, err := os.MkdirTemp("", "noa-")
 	if err != nil {
 		return err
@@ -127,7 +139,7 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	a := &app{UI: u, dry: dry, session: s, title: strings.Join(args, " "), host: cfg.Host,
 		times: loadTimes(filepath.Join(cache, "noa", "times.json"))}
 	s.Notify, s.UseGH = a.notify, cfg.UseGHLogin
-	if fixed != nil {
+	if fixed != nil && place.Kind != repo.NoFlake {
 		number := strings.Join(rest, "")
 		if fixed.Name == "history" {
 			return a.history(ctx, number)
@@ -142,6 +154,12 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	}
 	a.talk = &assist.Talk{Session: s, Chain: chain, ReadOnly: cmd.ReadOnly, Extra: cfg.Instructions}
 
+	if place.Kind == repo.NoFlake {
+		return a.convert(ctx, place, strings.Join(os.Args[1:], " "))
+	}
+	if err := s.EnsureLock(ctx); err != nil {
+		return err
+	}
 	if slices.Contains(cmd.Steps, "update-inputs") {
 		next, err := a.update(ctx, cfg.Inputs, rest, prompt, cmd.Explains)
 		if err != nil || next == "" {
