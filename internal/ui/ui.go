@@ -42,7 +42,7 @@ func New() *UI {
 	u.Interactive = term.IsTerminal(u.in) && term.IsTerminal(int(os.Stdout.Fd()))
 	if u.Interactive {
 		go func() {
-			for range time.Tick(turn / 2) {
+			for range time.Tick(tick) {
 				u.mu.Lock()
 				u.draw()
 				u.mu.Unlock()
@@ -139,6 +139,26 @@ func (u *UI) Keep() {
 	}
 	u.board = nil
 	u.keys(false)
+}
+
+// Abort leaves a board that did not get to its end in the terminal, so that
+// one can see how far it got. Without a board it does nothing.
+func (u *UI) Abort(state State, why string) {
+	u.mu.Lock()
+	b := u.board
+	u.mu.Unlock()
+	if b == nil {
+		return
+	}
+	b.Do(func() {
+		b.Question, b.Right, b.Refresh = "", nil, nil
+		for _, s := range b.Stages {
+			if s.State == Running {
+				s.End(state, why)
+			}
+		}
+	})
+	u.Keep()
 }
 
 // Done removes the board.

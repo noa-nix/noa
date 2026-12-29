@@ -57,6 +57,7 @@ type Tracker struct {
 	Messages []string // errors, without colours
 	Other    []string // anything that is not a log event
 	Failures []Failure
+	Stale    []string          // inputs that did not answer, so Nix used an old copy
 	OnSource func(name string) // called for each input that Nix looks up
 }
 
@@ -86,6 +87,8 @@ func NewTracker() *Tracker {
 var (
 	ansi        = regexp.MustCompile("\x1b\\[[0-9;]*m")
 	source      = regexp.MustCompile(`(?:api\.github\.com/repos/[^/']+/|^fetching Git repository '.*/)([^/']+?)(?:\.git)?(?:/commits/.*)?'$`)
+	stale       = regexp.MustCompile(`'([^']+)'.*(?:using cached version|continuing with the most recent version)`)
+	repoName    = regexp.MustCompile(`(?:api\.github\.com/repos/[^/]+/|/)([^/]+?)(?:\.git)?(?:/commits/.*)?$`)
 	cannotBuild = regexp.MustCompile(`Cannot build '([^']+\.drv)'`)
 	mismatchDrv = regexp.MustCompile(`hash mismatch in fixed-output derivation '([^']+)'`)
 	mismatch    = regexp.MustCompile(`specified:\s+(\S+)\s+got:\s+(\S+)`)
@@ -117,8 +120,17 @@ func (t *Tracker) Line(line string) {
 	case "result":
 		t.result(e)
 	case "msg":
+		msg := ansi.ReplaceAllString(e.Msg, "")
 		if e.Level == 0 {
-			t.message(ansi.ReplaceAllString(e.Msg, ""))
+			t.message(msg)
+		} else if m := stale.FindStringSubmatch(msg); m != nil {
+			name := m[1]
+			if r := repoName.FindStringSubmatch(name); r != nil {
+				name = r[1]
+			}
+			if !slices.Contains(t.Stale, name) {
+				t.Stale = append(t.Stale, name)
+			}
 		}
 	}
 }

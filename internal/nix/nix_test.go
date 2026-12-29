@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const h = "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-"
@@ -110,6 +112,38 @@ func TestCompareLocks(t *testing.T) {
 	c, total, err := CompareLocks(lock("a", "0"), lock("b", "345600"))
 	if err != nil || total != 2 || len(c) != 1 || c[0].String() != "nixpkgs +4 days" {
 		t.Errorf("got %v %d %v", c, total, err)
+	}
+}
+
+func TestTrackerNoticesUnansweredSources(t *testing.T) {
+	tr := NewTracker()
+	for _, msg := range []string{
+		"\\u001b[35;1mwarning:\\u001b[0m unable to download '\\u001b[35;1mhttps://api.github.com/repos/NixOS/nixpkgs/commits/nixos-unstable\\u001b[0m': Could not connect to server; retrying in 55 ms (attempt 1/5)",
+		"warning: unable to download 'https://api.github.com/repos/NixOS/nixpkgs/commits/nixos-unstable': Could not connect to server; using cached version",
+		"warning: unable to download 'https://api.github.com/repos/NixOS/nixpkgs/commits/nixos-26.11': Could not connect to server; using cached version",
+		"warning: could not update local clone of Git repository 'https://example.org/a/b/applet.git'; continuing with the most recent version",
+	} {
+		tr.Line(`@nix {"action":"msg","level":1,"msg":"` + msg + `"}`)
+	}
+	if strings.Join(tr.Stale, " ") != "nixpkgs applet" || len(tr.Messages) != 0 {
+		t.Errorf("got %q, errors %q", tr.Stale, tr.Messages)
+	}
+}
+
+func TestSources(t *testing.T) {
+	now := time.Date(2026, 12, 29, 1, 0, 0, 0, time.Local)
+	at := func(d time.Duration) string { return strconv.FormatInt(now.Add(-d).Unix(), 10) }
+	lock := []byte(`{"root":"root","nodes":{"root":{"inputs":{"nixpkgs":"n","hm":"h","f":["nixpkgs"]}},
+"n":{"locked":{"lastModified":` + at(2*time.Hour) + `}},"h":{"locked":{"lastModified":` + at(72*time.Hour) + `}}}}`)
+	all, err := Sources(lock, nil)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("got %v %v", all, err)
+	}
+	if a, b := all[0].Age(now), all[1].Age(now); a != "from 26 Dec 2026, 3 days ago" || b != "from 28 Dec 2026, yesterday" {
+		t.Errorf("got %q and %q", a, b)
+	}
+	if some, _ := Sources(lock, []string{"hm"}); len(some) != 1 || some[0].Name != "hm" {
+		t.Errorf("got %v", some)
 	}
 }
 

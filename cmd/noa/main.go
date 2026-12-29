@@ -26,15 +26,17 @@ func main() {
 	u := ui.New()
 	err := run(ctx, u, os.Args[1:])
 	stop()
-	u.Done()
 	switch {
 	case errors.Is(err, context.Canceled):
+		u.Abort(ui.Waiting, "stopped")
 		u.Note("Stopped. Nothing was changed.")
 		os.Exit(130)
 	case err != nil:
+		u.Abort(ui.Failed, "did not work")
 		u.Error(assist.Cause(err))
 		os.Exit(1)
 	}
+	u.Done()
 }
 
 // words separates the options, which may stand anywhere, from the request.

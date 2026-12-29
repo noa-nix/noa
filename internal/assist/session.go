@@ -153,35 +153,45 @@ func (s *Session) logged(ctx context.Context, t *nix.Tracker, args ...string) (s
 }
 
 // UpdateInputs updates flake.lock in the copy and describes what moved.
-func (s *Session) UpdateInputs(ctx context.Context, inputs []string) (string, error) {
+// Sources in stale did not answer, so there may be more.
+func (s *Session) UpdateInputs(ctx context.Context, inputs []string) (moved string, stale []string, err error) {
 	s.Notify("Looking for updates")
 	lock := filepath.Join(s.Copy.Dir, "flake.lock")
 	before, err := os.ReadFile(lock)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	t := nix.NewTracker()
 	t.OnSource = func(name string) { s.Notify("Looking at " + name) }
 	args := append([]string{"flake", "update", "--flake", "path:" + s.Copy.Dir}, inputs...)
 	if _, err := s.logged(ctx, t, args...); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	after, err := os.ReadFile(lock)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := os.WriteFile(filepath.Join(s.base, "flake.lock"), after, 0o600); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	moved, _, err := nix.CompareLocks(before, after)
+	changes, _, err := nix.CompareLocks(before, after)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	var out []string
-	for _, m := range moved {
+	for _, m := range changes {
 		out = append(out, m.String())
 	}
-	return strings.Join(out, ", "), nil
+	return strings.Join(out, ", "), t.Stale, nil
+}
+
+// Sources lists the inputs and the age of their versions in use.
+func (s *Session) Sources(inputs []string) ([]nix.Source, error) {
+	lock, err := os.ReadFile(filepath.Join(s.Copy.Dir, "flake.lock"))
+	if err != nil {
+		return nil, err
+	}
+	return nix.Sources(lock, inputs)
 }
 
 // Build builds the checked system and returns its store path.

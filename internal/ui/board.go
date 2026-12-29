@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,16 +17,63 @@ const (
 	yellow = "\x1b[1;33m"
 	blue   = "\x1b[34m"
 	reset  = "\x1b[0m"
-	first  = "\x1b[1;30;103m"        // the suggested answer
-	other  = "\x1b[97;48;5;238m"    // the other answers
-	empty  = "\x1b[38;5;240m"       // the unfilled part of the bar
-	maxW   = 104                    // wider lines are hard to follow
-	turn   = 120 * time.Millisecond // per frame of the spinner
+	first  = "\x1b[1;30;103m"      // the suggested answer
+	other  = "\x1b[97;48;5;238m"   // the other answers
+	empty  = "\x1b[38;5;240m"      // the unfilled part of the bar
+	maxW   = 104                   // wider lines are hard to follow
+	tick   = 60 * time.Millisecond // between two drawings
 )
 
 // Terminals draw block elements themselves, so these neither depend on the
 // font nor jump, unlike the usual braille dots.
-var frames = []rune("▖▘▝▗")
+var levels = []rune("▁▂▃▄▅▆▇█")
+
+// shades go from the resting blue to the brightest light. All of them are
+// readable on dark and on light backgrounds.
+var shades = []string{blue, "\x1b[38;5;33m", "\x1b[38;5;39m", "\x1b[38;5;45m"}
+
+// wave is the sign of a running stage: bars that rise and fall one after the
+// other.
+func wave(now time.Time) string {
+	const period = 1200
+	var b strings.Builder
+	for i := range 3 {
+		at := 2 * math.Pi * (float64(now.UnixMilli()%period)/period - float64(i)/3)
+		high := (1 + math.Sin(at)) / 2
+		b.WriteString(pick(shades, high) + string(pick(levels, high)))
+	}
+	return b.String() + reset
+}
+
+func pick[T any](from []T, at float64) T {
+	return from[min(len(from)-1, max(0, int(at*float64(len(from)))))]
+}
+
+// glow lets a light run over the text. rest is the style where it is not.
+func glow(text, rest string, now time.Time) string {
+	const wide = 4.0
+	r := []rune(text)
+	if len(r) == 0 {
+		return ""
+	}
+	// The same speed for any length, and a pause between two runs
+	run := int64(len(r)*30 + 1200)
+	at := float64(now.UnixMilli()%run)/30 - wide
+	var b strings.Builder
+	last := ""
+	for i, c := range r {
+		style := rest
+		if near := 1 - math.Abs(float64(i)-at)/wide; near > 0 {
+			style = pick(shades[1:], near)
+		}
+		if style != last {
+			b.WriteString(reset + style)
+			last = style
+		}
+		b.WriteRune(c)
+	}
+	return b.String() + reset
+}
 
 // State is how far a stage is.
 type State int
@@ -150,16 +199,20 @@ func (b *Board) lines(width, rows int, now time.Time) []string {
 		parts = append(parts, part)
 	}
 	if len(b.Rows) > 0 {
+		name := 24
+		if !slices.ContainsFunc(b.Rows, func(r Row) bool { return r.From != "" }) {
+			name = 32 // there is room without versions
+		}
 		part := []string{bold + b.Heading + reset}
 		for _, r := range b.Rows[:min(rows, len(b.Rows))] {
 			if r.From == "" {
-				part = append(part, join(width, cell{"", "", 3}, cell{"", r.Name, 24}, cell{dim, r.Text, 0}))
+				part = append(part, join(width, cell{"", "", 4}, cell{"", r.Name, name}, cell{dim, r.Text, 0}))
 				continue
 			}
-			part = append(part, join(width, cell{"", "", 3}, cell{"", r.Name, 24}, cell{dim, r.From, 18}, cell{green, r.To, 18}, cell{dim, r.Text, 0}))
+			part = append(part, join(width, cell{"", "", 4}, cell{"", r.Name, name}, cell{dim, r.From, 18}, cell{green, r.To, 18}, cell{dim, r.Text, 0}))
 		}
 		if more := len(b.Rows) - rows; more > 0 {
-			part = append(part, join(width, cell{"", "", 3}, cell{dim, fmt.Sprintf("and %d more", more), 0}))
+			part = append(part, join(width, cell{"", "", 4}, cell{dim, fmt.Sprintf("and %d more", more), 0}))
 		}
 		parts = append(parts, part)
 	}
@@ -180,19 +233,21 @@ func (b *Board) lines(width, rows int, now time.Time) []string {
 }
 
 func stage(s *Stage, width int, now time.Time) []string {
-	icon, name, text, took := cell{dim, "·", 3}, dim, dim, ""
+	icon, name, text, took := cell{dim, "·", 4}, dim, dim, ""
+	title := func(s string) string { return s }
 	switch s.State {
 	case Running:
-		icon = cell{blue, string(frames[int(now.UnixMilli()/turn.Milliseconds())%len(frames)]), 3}
+		icon = cell{"", wave(now), 4}
+		title = func(s string) string { return glow(s, "", now) }
 		name, text, took = "", "", Clock(now.Sub(s.start))
 	case Done:
-		icon, name, took = cell{green, "✓", 3}, "", Clock(s.took)
+		icon, name, took = cell{green, "✓", 4}, "", Clock(s.took)
 	case Failed:
-		icon, name, text, took = cell{red, "✗", 3}, "", "", Clock(s.took)
+		icon, name, text, took = cell{red, "✗", 4}, "", "", Clock(s.took)
 	}
-	out := []string{join(width, icon, cell{name, s.Name, 21}, cell{text, s.Text, width - 32}, cell{dim, fmt.Sprintf("%8s", took), 8})}
+	out := []string{join(width, icon, cell{name, title(s.Name), 21}, cell{text, s.Text, width - 33}, cell{dim, fmt.Sprintf("%8s", took), 8})}
 	for _, sub := range s.Subs {
-		out = append(out, join(width, cell{"", "", 24}, cell{dim, sub[0], 40}, cell{dim, sub[1], 0}))
+		out = append(out, join(width, cell{"", "", 25}, cell{dim, sub[0], 40}, cell{dim, sub[1], 0}))
 	}
 	return out
 }
@@ -237,11 +292,16 @@ func (b *Board) bar(width int, now time.Time) string {
 		w := end - used + least
 		used = end
 		full := int(s.fraction(now) * float64(w))
-		color := blue
-		if s.State == Done {
-			color = green
+		done := strings.Repeat("━", full)
+		switch s.State {
+		case Done:
+			done = green + done
+		case Running:
+			done = glow(done, blue, now)
+		default:
+			done = blue + done
 		}
-		out.WriteString(color + strings.Repeat("━", full) + empty + strings.Repeat("━", w-full) + reset)
+		out.WriteString(done + empty + strings.Repeat("━", w-full) + reset)
 	}
 	return out.String()
 }
@@ -298,13 +358,14 @@ func join(width int, cells ...cell) string {
 	return strings.TrimRight(b.String(), " ")
 }
 
-func length(s string) int { return len([]rune(s)) }
+func length(s string) int { return len([]rune(escapes.ReplaceAllString(s, ""))) }
 
 func cut(s string, width int) string {
-	r := []rune(strings.ReplaceAll(s, "\n", " "))
-	if len(r) <= width {
-		return string(r)
+	s = strings.ReplaceAll(s, "\n", " ")
+	if length(s) <= width {
+		return s
 	}
+	r := []rune(escapes.ReplaceAllString(s, "")) // a cut one loses its colours
 	return string(r[:max(0, width-1)]) + "…"
 }
 

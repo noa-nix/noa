@@ -28,6 +28,46 @@ func (c InputChange) String() string {
 	return c.Name + " changed"
 }
 
+// Source is a flake input and the date of the version in use.
+type Source struct {
+	Name string
+	At   time.Time
+}
+
+// Age describes the date: "from 28 Dec, yesterday".
+func (s Source) Age(now time.Time) string {
+	day := func(t time.Time) time.Time {
+		y, m, d := t.Local().Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	}
+	ago := "today"
+	switch days := int(day(now).Sub(day(s.At)).Hours() / 24); {
+	case days == 1:
+		ago = "yesterday"
+	case days > 1:
+		ago = fmt.Sprintf("%d days ago", days)
+	}
+	return "from " + s.At.Local().Format("2 Jan 2006") + ", " + ago
+}
+
+// Sources lists the direct inputs by name, or only the given ones.
+func Sources(lock []byte, only []string) ([]Source, error) {
+	var l lockFile
+	if err := json.Unmarshal(lock, &l); err != nil {
+		return nil, fmt.Errorf("flake.lock: %w", err)
+	}
+	var out []Source
+	for name, ref := range l.Nodes[l.Root].Inputs {
+		var node string
+		if json.Unmarshal(ref, &node) != nil || (len(only) > 0 && !slices.Contains(only, name)) {
+			continue // "follows" another input, or is not asked for
+		}
+		out = append(out, Source{name, time.Unix(l.Nodes[node].Locked.LastModified, 0)})
+	}
+	slices.SortFunc(out, func(a, b Source) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
 type lockFile struct {
 	Root  string `json:"root"`
 	Nodes map[string]struct {

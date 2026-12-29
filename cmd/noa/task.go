@@ -91,7 +91,7 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 	a.follow(p.Board, p.find)
 	a.Show(p.Board)
 
-	moved, err := a.session.UpdateInputs(ctx, inputs)
+	moved, stale, err := a.session.UpdateInputs(ctx, inputs)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -101,10 +101,37 @@ func (a *app) update(ctx context.Context, inputs []string, prompt string, explai
 		a.Error("Fetching the updates failed: " + assist.Cause(err))
 		return prompt + "\n\n" + a.talk.Problem("Fetching the updates failed, so nothing was updated. Explain the user what is wrong and what they can do", err), nil
 	}
+	silent := assist.Printable(strings.Join(stale, ", "))
 	if moved == "" {
-		a.Done()
-		a.Success("Everything is up to date.")
+		sources, err := a.session.Sources(inputs)
+		if err != nil {
+			return "", err
+		}
+		if silent == "" {
+			a.times.learn(&a.times.Find, time.Since(p.began))
+		}
+		p.Do(func() {
+			p.Title, p.Right, p.Stages = a.host+" is up to date", nil, p.Stages[:1]
+			p.find.End(ui.Done, fmt.Sprintf("checked %d sources, none has anything new", len(sources)))
+			if silent != "" {
+				p.Title = "Could not check everything"
+				p.find.End(ui.Failed, "no answer: "+silent)
+			}
+			p.Heading = "What you have"
+			for _, s := range sources {
+				p.Rows = append(p.Rows, ui.Row{Name: s.Name, Text: s.Age(time.Now())})
+			}
+		})
+		a.Keep()
+		if silent != "" {
+			return "", errors.New("\nSome sources did not answer, so there may be updates that noa cannot see.\nNothing was changed. Check your internet connection and try again.")
+		}
+		a.Success("\nEverything is up to date. There is nothing to build or switch to.")
+		a.restart()
 		return "", nil
+	}
+	if silent != "" {
+		a.Warn("These sources did not answer, so they stay as they are: " + silent)
 	}
 	p.Do(func() {
 		p.find.End(ui.Done, moved)
@@ -192,8 +219,11 @@ func (a *app) think(ctx context.Context, name, message string) (string, *assist.
 	a.follow(b, s)
 	defer a.follow(nil, nil)
 	a.Show(b)
-	defer a.Done()
-	return a.talk.Say(ctx, message)
+	answer, checked, err := a.talk.Say(ctx, message)
+	if ctx.Err() == nil { // otherwise it stays visible what was stopped
+		a.Done()
+	}
+	return answer, checked, err
 }
 
 // converse goes back and forth until the change is applied or dropped. With
@@ -520,11 +550,16 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 		a.Error(assist.Printable(tail(out.String(), 12)))
 		return errors.New("activating failed, the change was taken back")
 	}
-	if assist.NeedsRestart() {
-		a.Warn("Restart when it suits you: some of it, such as the kernel, only loads then.")
-	}
+	a.restart()
 	a.Note("To go back to the previous system: sudo nixos-rebuild switch --rollback")
 	return nil
+}
+
+// restart tells if the active system is not completely running yet.
+func (a *app) restart() {
+	if assist.NeedsRestart() {
+		a.Warn("Restart when it suits you: a new kernel or firmware only loads then.")
+	}
 }
 
 // sudo runs a command as root. The screen stays unless a password is needed.

@@ -30,9 +30,9 @@ func plain(lines []string) string { return escapes.ReplaceAllString(strings.Join
 func TestBoard(t *testing.T) {
 	out := plain(sample().render(100, 40, time.Now()))
 	for _, want := range []string{
-		"✓  Find updates         nixpkgs +4 days", "1:02",
+		"✓   Find updates         nixpkgs +4 days", "1:02",
 		"qemu-11.1", "firefox                 0.4.3             0.4.5",
-		"loads at the next restart", " y  yes, switch    n  no ", "·  Switch",
+		"loads at the next restart", " y  yes, switch    n  no ", "·   Switch",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
@@ -52,7 +52,7 @@ func TestBoardFitsTheTerminal(t *testing.T) {
 				t.Errorf("%d lines in a height of %d", len(lines), height)
 			}
 			for _, l := range lines {
-				if n := length(escapes.ReplaceAllString(l, "")); n > max(width, 31) {
+				if n := length(escapes.ReplaceAllString(l, "")); n > max(width, 32) {
 					t.Errorf("width %d: %d in %q", width, n, l)
 				}
 			}
@@ -89,5 +89,38 @@ func TestWithoutATerminalThereAreNoEscapes(t *testing.T) {
 	u.Keep()
 	if s := out.String(); strings.Contains(s, "\x1b") || !strings.Contains(s, "Find updates") {
 		t.Errorf("%q", s)
+	}
+}
+
+func TestAbortedBoardStaysVisible(t *testing.T) {
+	var out bytes.Buffer
+	u := &UI{out: &out, size: func() (int, int) { return 80, 24 }}
+	u.Abort(Failed, "did not work") // nothing is shown, nothing happens
+	if out.Len() != 0 {
+		t.Errorf("%q", out.String())
+	}
+	u.Show(sample())
+	u.Abort(Waiting, "stopped")
+	s := out.String()
+	if !strings.Contains(s, "✓   Find updates") || !strings.Contains(s, "Download and build   stopped") || strings.Contains(s, "Switch when") {
+		t.Errorf("%q", s)
+	}
+}
+
+func TestAnimationKeepsTheText(t *testing.T) {
+	seen := map[string]bool{}
+	for ms := range int64(3000) {
+		now := time.UnixMilli(ms)
+		if s := escapes.ReplaceAllString(glow("Find updates", "", now), ""); s != "Find updates" {
+			t.Fatalf("%d: %q", ms, s)
+		}
+		w := wave(now)
+		if length(w) != 3 {
+			t.Fatalf("%d: %q", ms, w)
+		}
+		seen[escapes.ReplaceAllString(w, "")] = true
+	}
+	if len(seen) < 12 {
+		t.Errorf("only %d different pictures", len(seen))
 	}
 }
