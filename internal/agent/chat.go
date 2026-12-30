@@ -112,7 +112,10 @@ func (c Chat) post(ctx context.Context, body []byte) (msg chatMessage, retry boo
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return msg, false, err
+		if ctx.Err() != nil {
+			return msg, false, ctx.Err()
+		}
+		return msg, false, fmt.Errorf("%s cannot be reached", req.URL.Host)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))

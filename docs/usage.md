@@ -2,7 +2,7 @@
 
 ## Overview
 
-You talk to noa in your own words. For common tasks there are short commands, which also know what to do when no AI service can be reached.
+You talk to noa in your own words. For common tasks there are short commands. Updating, searching, going back and installing programs by their exact name also work when no AI service can be reached.
 
 ## Requests
 

@@ -53,6 +53,7 @@ type Checked struct {
 	Plan    nix.Plan
 	Updates []nix.Change
 	Again   []string // programs that are made anew in the same version
+	Same    bool     // this computer already runs exactly this
 	Exact   bool     // both lists come from the finished system, not only from what it still needs
 	Files   []repo.Change
 	Hosts   []string // contacted by the build itself, outside the binary caches
@@ -130,13 +131,16 @@ func (s *Session) Check(ctx context.Context) (*Checked, error) {
 			return nil, err
 		}
 		c.Exact = true
+		now, _ := filepath.EvalSymlinks("/run/current-system")
+		c.Same = strings.TrimSpace(out) == now
 	} else {
 		running, err := s.Run.Run(ctx, nil, "nix-store", "-qR", "/run/current-system")
 		if err != nil {
 			return nil, err
 		}
 		c.Again = nix.Again(strings.Fields(running), next)
-		c.Updates = nix.Compare(strings.Fields(running), next, s.installed(ctx), true)
+		direct := s.installed(ctx)
+		c.Updates = s.ranked(nix.Compare(strings.Fields(running), next, direct, true), direct)
 	}
 	s.checked = c
 	return c, nil
@@ -154,7 +158,8 @@ func (s *Session) Difference(ctx context.Context, system string) (updates []nix.
 		paths[i] = strings.Fields(out)
 	}
 	fresh := slices.DeleteFunc(slices.Clone(paths[1]), func(p string) bool { return slices.Contains(paths[0], p) })
-	return nix.Compare(paths[0], paths[1], s.installed(ctx), false), nix.Again(paths[0], fresh), nil
+	direct := s.installed(ctx)
+	return s.ranked(nix.Compare(paths[0], paths[1], direct, false), direct), nix.Again(paths[0], fresh), nil
 }
 
 // system evaluates the whole system in the copy. The last result is kept,
@@ -214,7 +219,7 @@ func (s *Session) Compare(ctx context.Context, systems ...string) ([][]nix.Chang
 	}
 	var out [][]nix.Change
 	for i := 1; i < len(parts); i++ {
-		out = append(out, nix.Compare(parts[i-1], parts[i], direct, false))
+		out = append(out, s.ranked(nix.Compare(parts[i-1], parts[i], direct, false), direct))
 	}
 	return out, nil
 }

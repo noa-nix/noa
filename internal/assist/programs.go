@@ -10,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"unicode"
-
-	"github.com/noa-nix/noa/internal/nix"
 )
 
 // Program is a package that the user can install.
@@ -26,14 +24,10 @@ func (s *Session) FindPrograms(ctx context.Context, words string, limit int) (fo
 	if err != nil {
 		return nil, 0, err
 	}
-	have := map[string]bool{}
-	for _, p := range s.installed(ctx) {
-		name, version := nix.SplitName(nix.Name(p))
-		have[name+" "+version] = true
-	}
+	have := s.versions(ctx)
 	hits := fitting(all, len(all), words)
 	for _, p := range hits[:min(limit, len(hits))] {
-		found = append(found, Program{Name: p.Attr, Version: p.Version, Description: p.Description, Installed: have[p.Attr+" "+p.Version]})
+		found = append(found, p.program(have))
 	}
 	return found, len(hits), nil
 }

@@ -22,13 +22,24 @@ func format(text string, width int, lead bool) []string {
 	if m := sentence.FindStringIndex(text); lead && m != nil && !strings.Contains(text[:m[1]], "\n") {
 		text = text[:m[0]+1] + "\n\n" + strings.TrimSpace(text[m[0]+1:]) // the result came with more in the same line
 	}
-	lines := strings.Split(text, "\n")
+	lines, block := strings.Split(text, "\n"), false
 	for i, l := range lines {
 		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "```") {
+			block = !block
+			continue
+		}
+		if block && l != "" {
+			l = "`" + strings.ReplaceAll(l, "`", "'") + "`"
+		}
 		if l == "" {
 			if len(out) > 0 && out[len(out)-1] != "" {
 				out = append(out, "")
 			}
+			continue
+		}
+		if lead && len(l) > 2 && l[0] == '`' && strings.Index(l[1:], "`") == len(l)-2 {
+			out = append(out, code+l[1:len(l)-1]+reset) // the terminal wraps it, so that it can be copied
 			continue
 		}
 		mark, style, base := "", "", ""
@@ -36,6 +47,9 @@ func format(text string, width int, lead bool) []string {
 		case strings.HasPrefix(l, "- "), strings.HasPrefix(l, "* "), strings.HasPrefix(l, "• "):
 			_, l, _ = strings.Cut(l, " ")
 			mark, style = "  • ", blue
+			if strings.HasPrefix(l, "! ") { // both marks at once
+				l, mark, style = l[2:], "  ! ", yellow
+			}
 		case strings.HasPrefix(l, "! "):
 			l, mark, style = l[2:], "  ! ", yellow
 		case numbered.MatchString(l):

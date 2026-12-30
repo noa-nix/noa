@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.3
+
+- Lists of new versions start with the programs that your configuration names, and well-known ones first.
+- Long comparisons in `noa history <number>` open on a page that you can scroll.
+- `noa install` also works without an AI service, for exact names.
+- noa asks if you mistype a command, such as `noa updaet`.
+- Without an internet connection, `noa update` says so right away.
+- Long commands in answers stay in one piece, so that you can copy them.
+
 ## 0.3.2
 
 - If an update brings no new versions, noa says so and explains what it still builds.

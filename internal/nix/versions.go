@@ -10,7 +10,8 @@ import (
 type Change struct {
 	Name     string
 	From, To string
-	Direct   bool // listed in the configuration, not only a dependency
+	Direct   bool // a program of the system, not only a part of others
+	Chosen   bool // the configuration names it
 }
 
 type versions map[string]map[string]bool
@@ -68,6 +69,12 @@ func Compare(running, next, direct []string, partial bool) []Change {
 			continue
 		}
 		c := Change{Name: name, From: newest(from), To: newest(to), Direct: wanted[name] != nil}
+		if !partial && CompareVersions(c.To, c.From) < 0 && len(ov)+len(nv) > 2 {
+			// Several versions side by side: only the newest ones compare
+			if c.From, c.To = newest(ov), newest(nv); c.From == c.To {
+				continue
+			}
+		}
 		if c.From == "" || (partial && CompareVersions(c.To, c.From) < 0) {
 			continue
 		}
@@ -80,7 +87,7 @@ func Compare(running, next, direct []string, partial bool) []Change {
 			}
 			return 1
 		}
-		return cmp.Compare(a.Name, b.Name)
+		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
 	return out
 }

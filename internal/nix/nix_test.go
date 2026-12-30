@@ -44,9 +44,16 @@ func TestCompareVersions(t *testing.T) {
 func TestCompare(t *testing.T) {
 	old := []string{h + "libcerf-3.9", h + "curl-8.0", h + "curl-8.0-bin", h + "glibc-2.44", h + "app-1.0", h + "nixos-system-box-26.05"}
 	next := []string{h + "libcerf-3.10", h + "curl-8.0", h + "glibc-2.44", h + "app-1.1", h + "gcc-16", h + "nixos-system-box-26.11"}
-	want := []Change{{"app", "1.0", "1.1", true}, {"libcerf", "3.9", "3.10", false}}
+	want := []Change{{Name: "app", From: "1.0", To: "1.1", Direct: true}, {Name: "libcerf", From: "3.9", To: "3.10"}}
 	if got := Compare(old, next, []string{h + "app-1.0"}, false); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v", got)
+	}
+	// Of several versions, one that goes away is no downgrade of another
+	if got := Compare([]string{h + "ssl-3.5", h + "ssl-3.6", h + "ssl-4.0"}, []string{h + "ssl-3.5.1", h + "ssl-4.0"}, nil, false); len(got) != 0 {
+		t.Errorf("several versions: %+v", got)
+	}
+	if got := Compare([]string{h + "a-2"}, []string{h + "a-1"}, nil, false); len(got) != 1 {
+		t.Errorf("a real downgrade: %+v", got)
 	}
 	// A partial list must not report an older build dependency as a downgrade
 	if got := Compare([]string{h + "go-1.27"}, []string{h + "go-1.24.drv"}, nil, true); len(got) != 0 {

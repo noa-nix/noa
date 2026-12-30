@@ -57,3 +57,15 @@ func TestFormatMakesTheResultStandOut(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestCommandsStayInOnePiece(t *testing.T) {
+	long := "echo " + strings.Repeat("word ", 30) + "end"
+	for _, text := range []string{"Run this:\n`" + long + "`", "Run this:\n```\n" + long + "\n```"} {
+		if got := format(text, 40, true); len(got) != 2 || got[1] != code+long+reset {
+			t.Errorf("%q", got)
+		}
+	}
+	if got := format("- ! careful", 40, false); len(got) != 1 || got[0] != yellow+"  ! "+reset+"careful" {
+		t.Errorf("%q", got)
+	}
+}

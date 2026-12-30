@@ -183,7 +183,12 @@ func (a *app) history(ctx context.Context, number string) error {
 		for i := range list {
 			list[i].Text = "" // whether a restart is needed is old news
 		}
-		a.Show(&ui.Board{Heading: fmt.Sprintf("From %d (%s) to %d, which is running", all[i].Number, day(all[i].Time, time.Now()), all[now].Number), Rows: list})
+		title := fmt.Sprintf("From %d (%s) to %d, which is running", all[i].Number, day(all[i].Time, time.Now()), all[now].Number)
+		if most := 30; a.Interactive && len(list) > most {
+			a.Page(ctx, title, versionLines(changes[0]))
+			return ctx.Err()
+		}
+		a.Show(&ui.Board{Heading: title, Rows: list})
 		a.Keep()
 		if len(list) == 0 {
 			a.Note("All programs have the same versions, so only settings can differ.")

@@ -34,10 +34,11 @@ type app struct {
 	title   string // for the commit
 	host    string
 	times   *times
-	asked   bool // the user saw the change while the check was running
-	agreed  bool // and said yes
-	fixing  bool // the AI repairs a failed build
-	applied bool // a change is active
+	asked   bool                                // the user saw the change while the check was running
+	agreed  bool                                // and said yes
+	fixing  bool                                // the AI repairs a failed build
+	applied bool                                // a change is active
+	plain   func(context.Context) (bool, error) // does the request without AI, if noa can
 
 	mu     sync.Mutex
 	doing  *ui.Stage // shows what the session reports
@@ -149,6 +150,14 @@ func (a *app) update(ctx context.Context, inputs, names []string, prompt string,
 		}
 	}
 	silent := unanswered(stale, a.session.UseGH)
+	if len(stale.Silent) > 0 && offline(ctx) {
+		p.Do(func() {
+			p.Title, p.Right, p.Stages = "No internet connection", nil, p.Stages[:1]
+			p.find.End(ui.Failed, "nothing could be reached")
+		})
+		a.Keep()
+		return "", errors.New("\nThis computer has no internet connection, so noa cannot look for updates. Nothing was changed.")
+	}
 	local := ""
 	if len(stale.Changed) > 0 {
 		local = assist.Printable(strings.Join(stale.Changed, ", ")) + " stays as it is: its folder has changes that are not committed."
@@ -544,7 +553,9 @@ func (a *app) converse(ctx context.Context, message string, fixed bool) error {
 		var checked *assist.Checked
 		var err error
 		if message == "" { // noa itself has prepared something
-			checked, err = a.session.Check(ctx)
+			if checked, err = a.session.Check(ctx); err != nil && ctx.Err() == nil {
+				return fmt.Errorf("Nothing was changed, because the configuration would not be valid:\n%s", assist.Cause(err))
+			}
 		} else {
 			answer, checked, err = a.think(ctx, name, message)
 		}
@@ -557,6 +568,18 @@ func (a *app) converse(ctx context.Context, message string, fixed bool) error {
 			if checked, err = a.session.Check(ctx); err == nil && len(checked.Files) == 0 {
 				return errors.New("nothing was changed")
 			}
+		}
+		if errors.Is(err, agent.ErrNoProvider) && !fixed {
+			if a.plain == nil {
+				return errors.New(withoutAI)
+			}
+			a.Note("No AI service is available, so noa does it by itself, and only for exact names.")
+			change, err := a.plain(ctx)
+			if a.plain = nil; err != nil || !change {
+				return err
+			}
+			message = ""
+			continue
 		}
 		if err != nil {
 			return err
@@ -631,6 +654,9 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 	defer func() { r.end() }()
 	if len(c.Hosts) > 0 {
 		a.Note("Building it also downloads directly from: " + assist.Printable(strings.Join(c.Hosts, ", ")))
+	}
+	if c.Same {
+		a.Warn("This changes only files of the configuration, and nothing on this computer.")
 	}
 	board := &ui.Board{Heading: "What changes", Rows: rows(c), Most: mostRows}
 	if p != nil {
@@ -1157,17 +1183,8 @@ func detailed(c *assist.Checked) []ui.Line {
 		return lines
 	}
 
-	var programs, parts, sources []ui.Line
-	for _, u := range c.Updates {
-		l := ui.Line{Text: assist.Printable(fmt.Sprintf("    %-32s %s → %s", u.Name, u.From, u.To))}
-		if u.Direct {
-			programs = append(programs, l)
-		} else {
-			parts = append(parts, l)
-		}
-	}
-	part(fmt.Sprintf("Your programs that get a new version (%d)", len(programs)), programs...)
-	part(fmt.Sprintf("What they and the system use, in a new version (%d)", len(parts)), parts...)
+	var sources []ui.Line
+	out = versionLines(c.Updates)
 	if c.ByNOA && len(c.Updates) == 0 {
 		text := "    none"
 		if !c.Exact {
@@ -1214,5 +1231,32 @@ func detailed(c *assist.Checked) []ui.Line {
 	part(fmt.Sprintf("Made anew in the same version (%d)", len(again)), again...)
 	part(fmt.Sprintf("Downloads (%d, %.0f MB)", len(c.Plan.Fetch), float64(c.Plan.Download)/1e6), names(c.Plan.Fetch)...)
 	part(fmt.Sprintf("Built on this computer (%d)", len(c.Plan.Build)), names(c.Plan.Build)...)
+	return out
+}
+
+// versionLines lists new versions in groups, each in the order of the alphabet.
+func versionLines(changes []nix.Change) []ui.Line {
+	var groups [3][]ui.Line
+	for _, u := range changes {
+		i := 2
+		switch {
+		case u.Chosen:
+			i = 0
+		case u.Direct:
+			i = 1
+		}
+		groups[i] = append(groups[i], ui.Line{Text: assist.Printable(fmt.Sprintf("    %-32s %s → %s", u.Name, u.From, u.To))})
+	}
+	var out []ui.Line
+	for i, title := range []string{"Programs named in your configuration", "Other programs of your system", "Parts that these programs use"} {
+		if len(groups[i]) == 0 {
+			continue
+		}
+		slices.SortFunc(groups[i], func(a, b ui.Line) int { return strings.Compare(strings.ToLower(a.Text), strings.ToLower(b.Text)) })
+		if len(out) > 0 {
+			out = append(out, ui.Line{})
+		}
+		out = append(append(out, ui.Line{Kind: ui.Head, Text: fmt.Sprintf("%s, in a new version (%d)", title, len(groups[i]))}), groups[i]...)
+	}
 	return out
 }

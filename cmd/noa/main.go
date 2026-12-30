@@ -99,6 +99,7 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 		}
 	}
 
+	args = correct(ctx, u, args, commands)
 	cmd, rest := command.Match(commands, args)
 	prompt := strings.Join(rest, " ")
 	var fixed *command.Command
@@ -191,6 +192,9 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	}
 	if slices.Contains(cmd.Steps, "look-up") {
 		prompt += "\n\n" + a.lookUp(ctx, rest)
+		if cmd.Name == "install" {
+			a.plain = func(ctx context.Context) (bool, error) { return a.installPlainly(ctx, rest) }
+		}
 	}
 	return a.converse(ctx, prompt, updates)
 }

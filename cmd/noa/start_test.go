@@ -58,7 +58,7 @@ func TestDetails(t *testing.T) {
 		return []byte(`{"root":"r","nodes":{"r":{"inputs":{"nixpkgs":"n"}},"n":{"locked":{"rev":"` + at + `","lastModified":` + at + `}}}}`)
 	}
 	c := &assist.Checked{
-		Updates: []nix.Change{{Name: "firefox", From: "1", To: "2", Direct: true}, {Name: "zlib", From: "3", To: "4"}},
+		Updates: []nix.Change{{Name: "firefox", From: "1", To: "2", Direct: true, Chosen: true}, {Name: "zlib", From: "3", To: "4"}},
 		Files:   []repo.Change{{Path: "flake.lock", Before: lock("0"), After: lock("86400")}, {Path: "a.nix", Before: []byte("old\n"), After: []byte("new\x1b[2J\n")}},
 		Plan:    nix.Plan{Build: []string{"/nix/store/00000000000000000000000000000000-etc.drv"}, Fetch: []string{"/nix/store/00000000000000000000000000000000-firefox-2"}},
 	}
