@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- The timer checks and builds an update only once the computer is idle, and gives way to all other programs. This includes what Nix builds; `programs.noa.prepare.idleBuilds = false` leaves that as it was.
+
 ## 0.5.0
 
 - The flake offers a NixOS module, `nixosModules.default`. `programs.noa.enable` installs noa, and `programs.noa.prepare.enable` gets updates ready every day. The timer is off unless you turn it on.

@@ -38,6 +38,15 @@ in
         default = false;
         description = "Whether to do that on battery, too.";
       };
+      idleBuilds = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Whether everything that Nix builds on this computer only gets the
+          processor time that no other program wants. This also holds for builds
+          that you start yourself, because the Nix daemon runs all of them.
+        '';
+      };
     };
   };
 
@@ -47,7 +56,25 @@ in
       source = yaml.generate "noa-config.yaml" cfg.settings;
     };
 
+    # The policy alone does not help: the kernel first divides the time between
+    # the groups of system services and of users, and both get the same
+    nix = lib.mkIf (cfg.prepare.enable && cfg.prepare.idleBuilds) {
+      daemonCPUSchedPolicy = lib.mkDefault "idle";
+      daemonIOSchedClass = lib.mkDefault "idle";
+    };
+    systemd.slices.nixdaemon = lib.mkIf (cfg.prepare.enable && cfg.prepare.idleBuilds) {
+      description = "Builds of Nix, when nothing else needs the processor";
+      sliceConfig.CPUWeight = "idle";
+    };
+    systemd.services.nix-daemon = lib.mkIf (cfg.prepare.enable && cfg.prepare.idleBuilds) {
+      serviceConfig.Slice = lib.mkDefault "nixdaemon.slice";
+    };
+
     systemd.user = lib.mkIf cfg.prepare.enable {
+      slices.noa = {
+        description = "Work of noa in the background";
+        sliceConfig.CPUWeight = "idle";
+      };
       services.noa-prepare = {
         description = "Get the next NixOS update ready";
         unitConfig = {
@@ -59,6 +86,9 @@ in
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${lib.getExe cfg.package} prepare";
+          Slice = "noa.slice";
+          CPUSchedulingPolicy = "idle";
+          IOSchedulingClass = "idle";
         };
         # An update that noa itself activates must not start or stop it
         restartIfChanged = false;

@@ -11,6 +11,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        with open("/tmp/asked", "a") as f:
+            f.write("x")
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         last = body["messages"][-1]
         message = {"role": "assistant", "content": "Prepared."}

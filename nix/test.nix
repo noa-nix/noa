@@ -291,7 +291,12 @@ testers.runNixOSTest {
             machine.succeed("loginctl enable-linger alice")
             machine.wait_for_unit("user@1000.service")
             machine.wait_for_unit("noa-prepare.timer", "alice")
+            asked = machine.succeed("cat /tmp/asked")
+            assert asked, "the requests before this one were not counted"
             machine.succeed("systemctl --user -M alice@.host start noa-prepare.service")
+            assert machine.succeed("cat /tmp/asked") == asked, "the AI was asked"
+            for group in ["nixdaemon.slice", "user.slice/user-1000.slice/user@1000.service/noa.slice"]:
+                assert machine.succeed(f"cat /sys/fs/cgroup/{group}/cpu.idle").strip() == "1", group
             journal = machine.succeed("journalctl -o cat _SYSTEMD_USER_UNIT=noa-prepare.service")
             assert "The update is ready" in journal, journal
             assert state() == before

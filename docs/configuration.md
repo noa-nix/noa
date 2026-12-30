@@ -57,6 +57,9 @@ programs.noa = {
 | `programs.noa.prepare.enable` | `false` | Turns on the timer. systemd starts `noa prepare` for each user who is logged in |
 | `programs.noa.prepare.dates` | `"12:00"` | When it runs, as in `man systemd.time`. If the computer is off then, it runs after your next login |
 | `programs.noa.prepare.onBattery` | `false` | Runs it on battery, too. Otherwise that run is skipped |
+| `programs.noa.prepare.idleBuilds` | `true` | Everything that Nix builds only gets the processor time that no other program wants. This also holds for builds that you start yourself |
+
+The timer uses no AI, so it costs nothing of your subscription. It first waits until the computer has little to do. If that does not happen within four hours, it leaves out that run.
 
 To see what it did last: `journalctl --user -u noa-prepare`.
 

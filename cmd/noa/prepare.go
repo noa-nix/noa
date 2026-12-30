@@ -46,7 +46,8 @@ func forgetPrepared() error {
 }
 
 // prepareUpdate gets the next update ready, usually from a timer. It neither
-// changes the configuration nor the running system, and never asks anything.
+// changes the configuration nor the running system, never asks
+// anything and uses no AI.
 func (a *app) prepareUpdate(ctx context.Context, inputs []string) error {
 	for name, value := range map[string]string{"GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o IdentityAgent=none"} {
 		if os.Getenv(name) == "" {
@@ -112,12 +113,27 @@ func (a *app) prepareUpdate(ctx context.Context, inputs []string) error {
 		a.Note("There is nothing new.")
 		return forgetPrepared()
 	}
+	// Only searching is light work. Somebody who types the command wants it now.
+	wait := func() error {
+		if a.Interactive {
+			return nil
+		}
+		return untilIdle(ctx)
+	}
+	if err := wait(); err != nil {
+		return a.postponed(err)
+	}
 	c, err := s.Check(ctx)
 	if err != nil {
 		return a.unfit(ctx, err)
 	}
 	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
 		return err
+	}
+	if items(c) > 0 {
+		if err := wait(); err != nil {
+			return a.postponed(err)
+		}
 	}
 	if _, err := s.BuildAndKeep(ctx, c, preparedLink()); err != nil {
 		return a.unfit(ctx, err)
@@ -135,6 +151,15 @@ func (a *app) prepareUpdate(ctx context.Context, inputs []string) error {
 	}
 	a.Note("The update is ready: noa update")
 	return nil
+}
+
+// postponed ends without a failure if the computer never had time.
+func (a *app) postponed(err error) error {
+	if errors.Is(err, errBusy) {
+		a.Note(err.Error())
+		return nil
+	}
+	return err
 }
 
 // unfit notes why an update cannot be prepared. That is no failure of the timer,
