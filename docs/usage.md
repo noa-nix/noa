@@ -30,6 +30,8 @@ Add `--dry-run` to see the result without applying anything.
 
 Before anything is applied, noa shows what changes and asks. You can also answer with a wish, and noa changes its proposal.
 
+The question may appear while noa still checks the change. If you agree at that point, noa applies it once the check has passed. If the check finds something you have not seen yet, such as other programs that change as well, noa asks again.
+
 ## Finding Programs
 
 `noa search` looks for programs by name or by what they do, in English:

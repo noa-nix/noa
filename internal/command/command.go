@@ -46,7 +46,7 @@ type Command struct {
 }
 
 // Steps lists the fixed steps a command can ask for.
-var Steps = []string{"update-inputs"}
+var Steps = []string{"update-inputs", "look-up"}
 
 // Fixed commands have no prompt, so files cannot replace them.
 var Fixed = []*Command{

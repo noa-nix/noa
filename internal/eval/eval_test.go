@@ -3,6 +3,8 @@
 //
 //	NOA_EVAL=1 go test ./internal/eval -v -parallel 4 -timeout 30m
 //
+// NOA_EVAL_CONFIG names a folder with a config.yaml, to try other AI services.
+//
 // The requests work on the configuration in testdata and activate nothing.
 package eval
 
@@ -14,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,7 +63,7 @@ var requests = []request{
 	{"question", "which web browser do I have?", "", `(?i)firefox`, "", nil},
 	{"already there", "install firefox", "", `(?i)already`, "", nil},
 	{"unclear", "make it nicer", "", `\?`, "", nil},
-	{"impossible", "install Adobe Photoshop", "", `(?i)(not|n't|no )`, "", nil},
+	{"impossible", "install Adobe Photoshop", "", `(?i)(not|n['’]t|no )`, "", nil},
 }
 
 const failed = "  UNIT           LOAD   ACTIVE SUB    DESCRIPTION\n  %s loaded failed failed %s\n\n1 loaded units listed."
@@ -216,6 +219,7 @@ func open(t *testing.T, r request) *assist.Session {
 		t.Fatal(err)
 	}
 	s.Run = sample{says: r.system}
+	t.Cleanup(s.Close)
 	return s
 }
 
@@ -227,7 +231,11 @@ func TestRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(nil)
+	var dirs []string
+	if d := os.Getenv("NOA_EVAL_CONFIG"); d != "" {
+		dirs = append(dirs, d)
+	}
+	cfg, err := config.Load(dirs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +259,9 @@ func TestRequests(t *testing.T) {
 				cmd = &command.Command{Level: "normal"}
 			} else if prompt, err = cmd.Fill(rest); err != nil {
 				t.Fatal(err)
+			}
+			if slices.Contains(cmd.Steps, "look-up") {
+				prompt += "\n\n" + s.LookUp(t.Context(), rest)
 			}
 			providers, err := cfg.Agents(cmd.Level)
 			if err != nil {

@@ -1,6 +1,7 @@
 ---
 description: Install one or more programs
 level: fast
+steps: [look-up]
 args:
   - name: programs
     description: Names of the programs, as you know them

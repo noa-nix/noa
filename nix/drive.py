@@ -1,7 +1,7 @@
 """Uses noa like a person at a terminal: drive.py <noa> <request> <answer>...
 
-A single letter answers noa, S agrees to the setup, and anything longer is a
-password for sudo."""
+A single letter answers noa, a capital one only once the check is done. S agrees
+to the setup, and anything longer is a password for sudo."""
 import os
 import sys
 
@@ -18,6 +18,10 @@ for answer in sys.argv[3:]:
     if answer == "S":
         child.expect("Set this up")
         child.sendline("y")
+        continue
+    if answer.isupper():
+        child.expect(r"Apply this\?")
+        child.send(answer.lower())
         continue
     child.expect("Apply this|Switch when|Switch now|Go back")
     child.send(answer)

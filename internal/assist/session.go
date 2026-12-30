@@ -40,6 +40,11 @@ type Session struct {
 	lastSum [32]byte // of the files that gave lastDrv
 	options map[string]option
 	index   []pkg
+
+	changing sync.Mutex // held while the copy changes
+	ahead    *ahead
+	fetching sync.Mutex
+	listing  struct{ options, index sync.Mutex }
 }
 
 // Checked is a configuration that evaluated without errors.
@@ -129,12 +134,19 @@ func (s *Session) system(ctx context.Context, files []repo.Change) (string, erro
 	if s.lastDrv != "" && s.lastSum == sum {
 		return s.lastDrv, nil
 	}
-	drv, err := s.eval(ctx, files, s.attr(s.Copy.Dir, "system.build.toplevel.drvPath"), "--raw")
+	drv, early, err := s.evaluated(ctx, sum)
+	if !early {
+		drv, err = s.evalSystem(ctx, files)
+	}
 	if err != nil {
 		return "", err
 	}
 	s.lastDrv, s.lastSum = drv, sum
 	return drv, nil
+}
+
+func (s *Session) evalSystem(ctx context.Context, files []repo.Change) (string, error) {
+	return s.eval(ctx, files, s.attr(s.Copy.Dir, "system.build.toplevel.drvPath"), "--raw")
 }
 
 // installed returns what the user has on their PATH, as opposed to what only

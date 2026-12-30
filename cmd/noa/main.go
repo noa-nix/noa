@@ -143,6 +143,7 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	if err != nil {
 		return err
 	}
+	defer s.Close()
 	a := &app{UI: u, dry: dry, push: cfg.Push, session: s, title: strings.Join(args, " "), host: cfg.Host,
 		times: loadTimes(filepath.Join(cache, "noa", "times.json"))}
 	s.Notify, s.UseGH, s.Inputs = a.notify, cfg.UseGHLogin, cfg.Inputs
@@ -180,14 +181,18 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 		}
 	}
 	defer a.keepConversation(cmd, len(a.talk.History))
-	if slices.Contains(cmd.Steps, "update-inputs") {
+	updates := slices.Contains(cmd.Steps, "update-inputs")
+	if updates {
 		next, err := a.update(ctx, cfg.Inputs, rest, prompt, cmd.Explains)
 		if err != nil || next == "" {
 			return err
 		}
 		prompt = next
 	}
-	return a.converse(ctx, prompt, len(cmd.Steps) > 0)
+	if slices.Contains(cmd.Steps, "look-up") {
+		prompt += "\n\n" + a.lookUp(ctx, rest)
+	}
+	return a.converse(ctx, prompt, updates)
 }
 
 func yes(s string) bool {

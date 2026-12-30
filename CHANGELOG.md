@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- noa asks as soon as the AI has its answer, instead of only after the check, which can take most of a minute. If you say yes early, noa applies the change once the check has passed. It asks again if the check finds anything that you have not seen.
+- `noa install` and `noa remove` look up the programs before they ask the AI, so it needs fewer steps.
+- After an update, noa prepares the lists for searching while it builds, so the next request no longer waits for them.
+- The AI asks back less often and says what it chose instead.
+
 ## 0.2.2
 
 - noa is available from a binary cache, so that it no longer has to be built. See [Binary Cache](https://noa-nix.github.io/installation/#binary-cache).

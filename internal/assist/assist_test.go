@@ -536,6 +536,75 @@ func TestProgramsThatPeopleUseComeFirst(t *testing.T) {
 	}
 }
 
+// waiting is a runner whose evaluations take until they are allowed to end.
+type waiting struct {
+	runner
+	started chan string
+	finish  chan struct{}
+}
+
+func (w waiting) Run(ctx context.Context, onLine func(string), name string, args ...string) (string, error) {
+	line := strings.Join(args, " ")
+	if !strings.Contains(line, "toplevel.drvPath") {
+		return w.runner.Run(ctx, onLine, name, args...)
+	}
+	w.started <- line
+	select {
+	case <-w.finish:
+		return "/nix/store/x.drv", nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func TestTheCheckStartsWithTheEdit(t *testing.T) {
+	s := session(t)
+	w := waiting{s.Run.(runner), make(chan string, 9), make(chan struct{})}
+	s.Run = w
+	write := func(text string) {
+		if _, err := call(t, s, "write_file", map[string]string{"path": "host.nix", "content": text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("one")
+	first := <-w.started
+	if !strings.Contains(first, "--unshare-net") {
+		t.Error("the AI's files are evaluated with a network:", first)
+	}
+	write("two") // ends the first one, or this would hang
+	<-w.started
+	close(w.finish)
+	c, err := s.Check(t.Context())
+	if err != nil || c.Drv != "/nix/store/x.drv" || string(c.Files[0].After) != "two" {
+		t.Errorf("%+v %v", c, err)
+	}
+	if n := len(w.started); n != 0 {
+		t.Errorf("evaluated %d times more than needed", n)
+	}
+	w.finish = make(chan struct{})
+	s.Run = w
+	write("three")
+	<-w.started
+	s.Close() // must not wait for the evaluation
+}
+
+func TestLookUp(t *testing.T) {
+	s := session(t)
+	s.index = []pkg{{Attr: "vlc", Description: "Media player " + token}, {Attr: "htop", Description: "Process viewer"}}
+	s.options = map[string]option{"programs.vlc.enable": {Description: "VLC"}, "programs.vlc.package": {}, "services.x.enable": {}}
+	out := s.LookUp(t.Context(), []string{"and", "vlc", "x", "services"})
+	for _, want := range []string{"Packages for vlc", "programs.vlc.enable", "host.nix:1"} {
+		if !strings.Contains(out, want) {
+			t.Error("missing:", want)
+		}
+	}
+	for _, not := range []string{token, "htop", "secrets/", "programs.vlc.package", "for and"} {
+		if strings.Contains(out, not) {
+			t.Error("contains", not)
+		}
+	}
+}
+
 func TestAReportSurvivesOneFailure(t *testing.T) {
 	s := session(t)
 	s.Run = runner(func(line string) (string, error) {

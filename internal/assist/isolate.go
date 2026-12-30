@@ -70,6 +70,8 @@ func (s *Session) eval(ctx context.Context, files []repo.Change, attr string, fl
 // fetchInputs gets the inputs of the unchanged configuration, because the
 // isolated evaluation cannot.
 func (s *Session) fetchInputs(ctx context.Context) error {
+	s.fetching.Lock()
+	defer s.fetching.Unlock()
 	if s.fetched {
 		return nil
 	}

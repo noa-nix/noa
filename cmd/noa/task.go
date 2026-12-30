@@ -34,6 +34,8 @@ type app struct {
 	title   string // for the commit
 	host    string
 	times   *times
+	asked   bool // the user saw the change while the check was running
+	agreed  bool // and said yes
 	fixing  bool // the AI repairs a failed build
 	applied bool // a change is active
 
@@ -236,6 +238,14 @@ func (a *app) update(ctx context.Context, inputs, names []string, prompt string,
 		a.Keep()
 		return facts, nil
 	}
+	if a.Interactive && !a.dry {
+		// There is time now, and the next request needs the new lists
+		warming, stop := context.WithCancel(assist.Quiet(ctx))
+		var warm sync.WaitGroup
+		warm.Go(func() { a.session.Warm(warming) })
+		defer warm.Wait()
+		defer stop()
+	}
 	next, broken, err := a.review(ctx, c, p, a.comment(ctx, p, facts))
 	if broken != nil {
 		next = a.broken(broken)
@@ -410,11 +420,86 @@ func (a *app) think(ctx context.Context, name, message string) (string, *assist.
 	a.follow(b, s)
 	defer a.follow(nil, nil)
 	a.Show(b)
-	answer, checked, err := a.talk.Say(ctx, message)
+	// The check takes much longer than reading the answer
+	checking, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	end := func() {}
+	a.talk.Drafted = func(answer string, files []repo.Change) {
+		end()
+		a.asked, a.agreed, end = false, false, func() {}
+		b.Do(func() {
+			b.Heading, b.Rows, b.Note = "What changes", rows(&assist.Checked{Files: files}), answer
+			b.Question, b.Stages = "", b.Stages[:1]
+		})
+		if answer != "" && a.Interactive && !a.dry {
+			a.asked = true
+			end = a.askEarly(checking, cancel, b, files)
+		}
+	}
+	defer func() { a.talk.Drafted = nil }()
+	answer, checked, err := a.talk.Say(checking, message)
+	end()
 	if ctx.Err() == nil { // otherwise it stays visible what was stopped
 		a.Done()
 	}
+	if err != nil && errors.Is(context.Cause(checking), errDeclined) {
+		a.Say(answer)
+		return "", nil, errDeclined
+	}
 	return answer, checked, err
+}
+
+var errDeclined = errors.New("the user said no")
+
+// askEarly asks for the approval while the check is still running. The user
+// sees the same files as later. The returned function ends the question.
+func (a *app) askEarly(ctx context.Context, cancel context.CancelCauseFunc, b *ui.Board, files []repo.Change) (end func()) {
+	ctx, stop := context.WithCancel(ctx)
+	a.Forget()
+	b.Do(func() {
+		b.Question = "Apply this if the check finds no problem?"
+		b.Options = []ui.Option{{Key: 'y', Label: "yes"}, {Key: 'd', Label: "details"}, {Key: 'n', Label: "no"}}
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			key, ok := a.Key(ctx)
+			switch {
+			case !ok:
+				return
+			case key == 'd':
+				a.details(&assist.Checked{Files: files})
+			case key == 'n':
+				cancel(errDeclined)
+				return
+			case key == 'y' || key == 'j':
+				a.agreed = true
+				yes := &ui.Stage{Name: "Apply", Text: "when the check is done, as you agreed"}
+				b.Do(func() { b.Question, b.Stages = "", append(b.Stages, yes) })
+				return
+			}
+		}
+	}()
+	return func() {
+		stop()
+		<-done
+	}
+}
+
+// lookUp collects what the AI needs to know about these programs.
+func (a *app) lookUp(ctx context.Context, words []string) string {
+	s := &ui.Stage{Name: "Looking it up"}
+	s.Start("")
+	b := &ui.Board{Stages: []*ui.Stage{s}}
+	a.follow(b, s)
+	defer a.follow(nil, nil)
+	a.Show(b)
+	found := a.session.LookUp(ctx, words)
+	if ctx.Err() == nil {
+		a.Done()
+	}
+	return found
 }
 
 // converse goes back and forth until the change is applied or dropped. With
@@ -432,6 +517,10 @@ func (a *app) converse(ctx context.Context, message string, fixed bool) error {
 			checked, err = a.session.Check(ctx)
 		} else {
 			answer, checked, err = a.think(ctx, name, message)
+		}
+		if errors.Is(err, errDeclined) {
+			a.Note("Nothing was changed.")
+			return nil
 		}
 		if errors.Is(err, agent.ErrNoProvider) && fixed {
 			a.Note("No AI service is available, so here are just the facts.")
@@ -565,7 +654,16 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 	}
 	defer func() { j.end() }()
 
+	news := len(c.Hosts)+len(c.Updates) > 0 // which the check found
+	seen, agreed := a.asked && !news, a.agreed && !news
+	if a.agreed && news {
+		a.Note("The check found more than you saw when you agreed, so please look again.")
+	}
+	a.asked, a.agreed = false, false
 	board.Do(func() {
+		if agreed {
+			return
+		}
 		board.Question = question
 		board.Options = []ui.Option{{Key: 'y', Label: "yes"}, {Key: 'd', Label: "details"}, {Key: 'i', Label: "ask or change something"}, {Key: 'n', Label: "no"}}
 		if p != nil {
@@ -573,9 +671,11 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 			p.activate.Text = "waits for your answer"
 		}
 	})
-	a.Forget()
+	if !seen { // otherwise a key may have come just as the check ended
+		a.Forget()
+	}
 	a.Show(board)
-	for answered := false; !answered; {
+	for answered := agreed; !answered; {
 		key, ok := a.Key(asking)
 		switch {
 		case ctx.Err() != nil:
@@ -617,6 +717,10 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 				text, r.missing = r.message+"\n\nThe user now says: "+text, false
 			}
 			answer, changed, err := a.think(ctx, "Working it out", text)
+			if errors.Is(err, errDeclined) {
+				a.Note("Nothing was changed.")
+				return "", nil, nil
+			}
 			if err != nil {
 				if ctx.Err() != nil {
 					return "", nil, ctx.Err()
@@ -635,7 +739,7 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 					offers.Wait()
 					return a.review(ctx, changed, nil, nil)
 				}
-				c = changed
+				c, a.asked, a.agreed = changed, false, false
 			}
 			board.Do(func() { board.Most = 2 }) // the answer should stay in view
 			a.Show(board)

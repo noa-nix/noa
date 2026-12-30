@@ -51,7 +51,7 @@ func (s *Session) Tools(readOnly bool) []agent.Tool {
 			agent.Tool{Name: "write_file", Description: "Create a file or replace it completely.",
 				Params: []agent.Param{path, {Name: "content", Description: "The whole content"}}, Run: s.writeFile},
 			agent.Tool{Name: "delete_file", Description: "Delete a file.", Params: []agent.Param{path}, Run: s.deleteFile},
-			agent.Tool{Name: "check", Description: "Check that the changed configuration is valid and see what it would build and update. Can take a minute.", Run: s.checkTool},
+			agent.Tool{Name: "check", Description: "See what the changed configuration would build and update. noa checks every change itself after your answer, so call this only if your answer depends on the result. Can take a minute.", Run: s.checkTool},
 		)
 	}
 	for i := range tools {
@@ -147,41 +147,45 @@ func (s *Session) searchFiles(_ context.Context, a map[string]string) (string, e
 	return strings.Join(out[:min(len(out), 100)], "\n"), nil
 }
 
-func (s *Session) editFile(_ context.Context, a map[string]string) (string, error) {
+func (s *Session) editFile(ctx context.Context, a map[string]string) (string, error) {
 	p, err := s.resolve(a["path"], true)
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(p)
-	if err != nil {
-		return "", fmt.Errorf("%s does not exist", a["path"])
-	}
-	if n := strings.Count(string(data), a["old_text"]); a["old_text"] == "" || n != 1 {
-		return "", fmt.Errorf("old_text occurs %d times, it must occur exactly once", n)
-	}
-	s.Notify("Changing " + a["path"])
-	return "done", os.WriteFile(p, []byte(strings.Replace(string(data), a["old_text"], a["new_text"], 1)), 0o600)
+	return "done", s.change(ctx, func() error {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return fmt.Errorf("%s does not exist", a["path"])
+		}
+		if n := strings.Count(string(data), a["old_text"]); a["old_text"] == "" || n != 1 {
+			return fmt.Errorf("old_text occurs %d times, it must occur exactly once", n)
+		}
+		s.Notify("Changing " + a["path"])
+		return os.WriteFile(p, []byte(strings.Replace(string(data), a["old_text"], a["new_text"], 1)), 0o600)
+	})
 }
 
-func (s *Session) writeFile(_ context.Context, a map[string]string) (string, error) {
+func (s *Session) writeFile(ctx context.Context, a map[string]string) (string, error) {
 	p, err := s.resolve(a["path"], true)
 	if err != nil {
 		return "", err
 	}
 	s.Notify("Writing " + a["path"])
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return "", err
-	}
-	return "done", os.WriteFile(p, []byte(a["content"]), 0o600)
+	return "done", s.change(ctx, func() error {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(p, []byte(a["content"]), 0o600)
+	})
 }
 
-func (s *Session) deleteFile(_ context.Context, a map[string]string) (string, error) {
+func (s *Session) deleteFile(ctx context.Context, a map[string]string) (string, error) {
 	p, err := s.resolve(a["path"], true)
 	if err != nil {
 		return "", err
 	}
 	s.Notify("Removing " + a["path"])
-	return "done", os.Remove(p)
+	return "done", s.change(ctx, func() error { return os.Remove(p) })
 }
 
 func (s *Session) checkTool(ctx context.Context, _ map[string]string) (string, error) {
@@ -215,7 +219,7 @@ type pkg struct {
 
 // kept reads a list that belongs to the versions in flake.lock from the cache,
 // or makes it, which takes a while.
-func kept[T any](s *Session, name, what string, make func() (T, error)) (T, error) {
+func kept[T any](ctx context.Context, s *Session, name, what string, make func() (T, error)) (T, error) {
 	var list T
 	lock, err := os.ReadFile(filepath.Join(s.base, s.Repo.Lock()))
 	if err != nil {
@@ -225,7 +229,9 @@ func kept[T any](s *Session, name, what string, make func() (T, error)) (T, erro
 	if data, err := os.ReadFile(file); err == nil && json.Unmarshal(data, &list) == nil {
 		return list, nil
 	}
-	s.Notify("Listing all available " + what + " (once after each update)")
+	if ctx.Value(quiet{}) == nil {
+		s.Notify("Listing all available " + what + " (once after each update)")
+	}
 	if list, err = make(); err != nil {
 		return list, err
 	}
@@ -246,10 +252,12 @@ func kept[T any](s *Session, name, what string, make func() (T, error)) (T, erro
 // packages returns the package index. Building it takes most of a minute, so
 // it is kept until the inputs change.
 func (s *Session) packages(ctx context.Context) ([]pkg, error) {
+	s.listing.index.Lock()
+	defer s.listing.index.Unlock()
 	if s.index != nil {
 		return s.index, nil
 	}
-	index, err := kept(s, "packages", "programs", func() ([]pkg, error) {
+	index, err := kept(ctx, s, "packages", "programs", func() ([]pkg, error) {
 		out, err := s.Run.Run(ctx, nil, "nix", "search", "--json", "--inputs-from", s.Repo.Flake(s.base), "nixpkgs", "^")
 		if err != nil {
 			return nil, err
@@ -328,39 +336,50 @@ type option struct {
 	Example     json.RawMessage `json:"example"`
 }
 
+// allOptions returns the settings of NixOS by name.
+func (s *Session) allOptions(ctx context.Context) (map[string]option, error) {
+	s.listing.options.Lock()
+	defer s.listing.options.Unlock()
+	if s.options != nil {
+		return s.options, nil
+	}
+	options, err := kept(ctx, s, "options", "settings", func() (map[string]option, error) {
+		out, err := s.Run.Run(ctx, nil, "nix", "build", "--no-link", "--print-out-paths", "--no-write-lock-file", s.attr(s.base, "system.build.manual.optionsJSON"))
+		if err != nil {
+			return nil, err
+		}
+		data, err := os.ReadFile(filepath.Join(strings.TrimSpace(out), "share/doc/nixos/options.json"))
+		if err != nil {
+			return nil, err
+		}
+		all := map[string]option{}
+		err = json.Unmarshal(data, &all)
+		return all, err
+	})
+	if err == nil {
+		s.options = options
+	}
+	return options, err
+}
+
 func (s *Session) searchOptions(ctx context.Context, a map[string]string) (string, error) {
 	s.Notify("Searching settings: " + a["query"])
-	if s.options == nil {
-		options, err := kept(s, "options", "settings", func() (map[string]option, error) {
-			out, err := s.Run.Run(ctx, nil, "nix", "build", "--no-link", "--print-out-paths", "--no-write-lock-file", s.attr(s.base, "system.build.manual.optionsJSON"))
-			if err != nil {
-				return nil, err
-			}
-			data, err := os.ReadFile(filepath.Join(strings.TrimSpace(out), "share/doc/nixos/options.json"))
-			if err != nil {
-				return nil, err
-			}
-			all := map[string]option{}
-			err = json.Unmarshal(data, &all)
-			return all, err
-		})
-		if err != nil {
-			return "", err
-		}
-		s.options = options
-		s.Notify("Searching settings: " + a["query"])
+	all, err := s.allOptions(ctx)
+	if err != nil {
+		return "", err
 	}
-	if o, ok := s.options[strings.TrimSpace(a["query"])]; ok {
+	s.Notify("Searching settings: " + a["query"])
+	if o, ok := all[strings.TrimSpace(a["query"])]; ok {
 		return fmt.Sprintf("%s\ntype: %s\ndefault: %s\nexample: %s\n%s", a["query"], o.Type, o.Default, o.Example, o.Description), nil
 	}
-	var all []option
-	for n, o := range s.options {
+	var list []option
+	for n, o := range all {
 		o.Name = n
-		all = append(all, o)
+		list = append(list, o)
 	}
-	slices.SortFunc(all, func(a, b option) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(list, func(a, b option) int { return strings.Compare(a.Name, b.Name) })
 	var b strings.Builder
-	for _, o := range best(all, 30, func(o option) int { return rank(o.Name, o.Description, a["query"]) }) {
+	for _, o := range best(list, 30, func(o option) int { return rank(o.Name, o.Description, a["query"]) }) {
 		fmt.Fprintf(&b, "%s (%s): %.150s\n", o.Name, o.Type, strings.ReplaceAll(o.Description, "\n", " "))
 	}
 	return b.String(), nil
