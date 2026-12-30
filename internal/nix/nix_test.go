@@ -54,6 +54,14 @@ func TestCompare(t *testing.T) {
 	}
 }
 
+func TestAgain(t *testing.T) {
+	old := []string{h + "app-1.0", h + "curl-8.0", h + "etc", h + "dbus-1", h + "nixos-system-box-26.05"}
+	next := []string{h + "dbus-1", h + "app-1.0.drv", h + "curl-8.1.drv", h + "gcc-16.drv", h + "etc.drv", h + "nixos-system-box-26.11.drv"}
+	if got := Again(old, next); !reflect.DeepEqual(got, []string{"app"}) {
+		t.Errorf("got %v", got)
+	}
+}
+
 func TestParsePlan(t *testing.T) {
 	p := ParsePlan(`warning: Git tree is dirty
 these 2 derivations will be built:

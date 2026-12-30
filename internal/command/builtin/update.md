@@ -16,4 +16,5 @@ Then tell the user in at most four short lines what is worth knowing, such as
 what is new for them in an important program or what may need their attention.
 noa shows the versions, the size and whether a restart is needed itself, so
 leave those out. The attached list is usually enough, so look something up only
-if you have a reason to. If nothing stands out, say just that.
+if you have a reason to. If nothing stands out, say just that. Do not mention
+that you did not have to repair or change anything.

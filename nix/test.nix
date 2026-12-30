@@ -189,6 +189,7 @@ testers.runNixOSTest {
 
         with subtest("an approved change is active and committed"):
             out = noa("host.nix := good", "d", "y")
+            assert "+good" in out and "-base" in out, out
             assert "Done. It is active" in out, out
             machine.succeed("grep good /etc/marker")
             assert commits() == before[0] + 1
@@ -202,6 +203,7 @@ testers.runNixOSTest {
             assert state() == before
             out = noa("update", "y")
             assert "Done. It is active" in out and "box is up to date" in out, out
+            assert "None of your programs gets a new version" in out, out
             after = state()
             assert after[0] == before[0] + 1 and after[1] != before[1], (before, after)
             assert alice("git -C config status --short") == ""

@@ -52,6 +52,8 @@ type Checked struct {
 	Drv     string
 	Plan    nix.Plan
 	Updates []nix.Change
+	Again   []string // programs that are made anew in the same version
+	Exact   bool     // both lists come from the finished system, not only from what it still needs
 	Files   []repo.Change
 	Hosts   []string // contacted by the build itself, outside the binary caches
 	ByNOA   bool     // no AI was involved, so it can be built before the approval
@@ -118,13 +120,41 @@ func (s *Session) Check(ctx context.Context) (*Checked, error) {
 			return nil, err
 		}
 	}
-	running, err := s.Run.Run(ctx, nil, "nix-store", "-qR", "/run/current-system")
-	if err != nil {
-		return nil, err
+	next := slices.Concat(c.Plan.Build, c.Plan.Fetch)
+	if len(next) == 0 { // it was built before, such as for an update that the user declined
+		out, err := s.Run.Run(ctx, nil, "nix-store", "-q", "--outputs", drv)
+		if err != nil {
+			return nil, err
+		}
+		if c.Updates, c.Again, err = s.Difference(ctx, strings.TrimSpace(out)); err != nil {
+			return nil, err
+		}
+		c.Exact = true
+	} else {
+		running, err := s.Run.Run(ctx, nil, "nix-store", "-qR", "/run/current-system")
+		if err != nil {
+			return nil, err
+		}
+		c.Again = nix.Again(strings.Fields(running), next)
+		c.Updates = nix.Compare(strings.Fields(running), next, s.installed(ctx), true)
 	}
-	c.Updates = nix.Compare(strings.Fields(running), append(c.Plan.Build, c.Plan.Fetch...), s.installed(ctx), true)
 	s.checked = c
 	return c, nil
+}
+
+// Difference compares a finished system with the running one: the versions
+// that change, and what is another build of the same version.
+func (s *Session) Difference(ctx context.Context, system string) (updates []nix.Change, again []string, err error) {
+	var paths [2][]string
+	for i, p := range []string{"/run/current-system", system} {
+		out, err := s.Run.Run(ctx, nil, "nix-store", "-qR", p)
+		if err != nil {
+			return nil, nil, err
+		}
+		paths[i] = strings.Fields(out)
+	}
+	fresh := slices.DeleteFunc(slices.Clone(paths[1]), func(p string) bool { return slices.Contains(paths[0], p) })
+	return nix.Compare(paths[0], paths[1], s.installed(ctx), false), nix.Again(paths[0], fresh), nil
 }
 
 // system evaluates the whole system in the copy. The last result is kept,

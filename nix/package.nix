@@ -8,7 +8,7 @@
 }:
 buildGoModule (final: {
   pname = "noa";
-  version = "0.3.1";
+  version = "0.3.2";
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [

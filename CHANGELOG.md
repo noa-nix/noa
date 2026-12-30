@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- If an update brings no new versions, noa says so and explains what it still builds.
+- The details open on a page of their own, which you can scroll. For updates it also lists everything that is downloaded and built.
+
 ## 0.3.1
 
 - noa also removes its private copy of your configuration if you close the terminal while it works.

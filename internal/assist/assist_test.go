@@ -588,6 +588,31 @@ func TestTheCheckStartsWithTheEdit(t *testing.T) {
 	s.Close() // must not wait for the evaluation
 }
 
+// What an update brings must not depend on whether it was downloaded before.
+func TestAFinishedSystemIsComparedCompletely(t *testing.T) {
+	s := session(t)
+	const h = "/nix/store/00000000000000000000000000000000-"
+	eval := s.Run
+	s.Run = runner(func(line string) (string, error) {
+		switch line {
+		case "nix-store -qR /run/current-system":
+			return h + "firefox-1.0\n" + h + "vlc-3.0", nil
+		case "nix-store -q --outputs /nix/store/x.drv":
+			return h + "next\n", nil
+		case "nix-store -qR " + h + "next":
+			return h + "firefox-2.0\n" + strings.Replace(h, "0", "1", 1) + "vlc-3.0", nil
+		}
+		return eval.(runner)(line)
+	})
+	if _, err := call(t, s, "write_file", map[string]string{"path": "host.nix", "content": "new"}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.Check(t.Context())
+	if err != nil || !c.Exact || len(c.Updates) != 1 || c.Updates[0].To != "2.0" || strings.Join(c.Again, " ") != "vlc" {
+		t.Errorf("%+v %v", c, err)
+	}
+}
+
 func TestLookUp(t *testing.T) {
 	s := session(t)
 	s.index = []pkg{{Attr: "vlc", Description: "Media player " + token}, {Attr: "htop", Description: "Process viewer"}}

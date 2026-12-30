@@ -246,11 +246,40 @@ func (a *app) update(ctx context.Context, inputs, names []string, prompt string,
 		defer warm.Wait()
 		defer stop()
 	}
-	next, broken, err := a.review(ctx, c, p, a.comment(ctx, p, facts))
+	var r *remark
+	if len(c.Updates) == 0 && updated == "" {
+		// The AI would only see an empty list, so noa says itself what this is
+		p.Do(func() {
+			p.explain.End(ui.Done, "no new versions")
+			p.Note = unchanged(c)
+		})
+		r = &remark{message: facts, missing: true, silent: true, done: make(chan struct{}), stop: func() {}}
+		close(r.done)
+	} else {
+		r = a.comment(ctx, p, facts)
+	}
+	next, broken, err := a.review(ctx, c, p, r)
 	if broken != nil {
 		next = a.broken(broken)
 	}
 	return next, err
+}
+
+// unchanged explains an update without new versions, which still builds things.
+func unchanged(c *assist.Checked) string {
+	const most = 3
+	text := "None of your programs gets a new version."
+	if !c.Exact { // something may have been downloaded earlier
+		text = "So far there is no new version of any program in this update. noa knows for sure when the build is done."
+	}
+	if len(c.Again) == 0 {
+		return text + "\n\n- What changes are settings and files of NixOS itself, such as its version number and its manual.\n- You can also say no and wait for the next update."
+	}
+	names := strings.Join(c.Again[:min(most, len(c.Again))], ", ")
+	if more := len(c.Again) - most; more > 0 {
+		names += fmt.Sprintf(" and %d more", more)
+	}
+	return assist.Printable(text + "\n\n- Made anew in the same version: " + names + ". That happens if a part of them changed, and such a change can be a security fix.\n- The rest are settings and files of NixOS itself.")
 }
 
 // named picks the sources and packages with these names.
@@ -373,6 +402,7 @@ func unanswered(s nix.Stale, gh bool) string {
 type remark struct {
 	message string // to the AI
 	missing bool   // there was no answer
+	silent  bool   // noa explains it itself
 	done    chan struct{}
 	stop    context.CancelFunc
 }
@@ -453,8 +483,8 @@ var errDeclined = errors.New("the user said no")
 
 // askEarly asks for the approval while the check is still running. The user
 // sees the same files as later. The returned function ends the question.
-func (a *app) askEarly(ctx context.Context, cancel context.CancelCauseFunc, b *ui.Board, files []repo.Change) (end func()) {
-	ctx, stop := context.WithCancel(ctx)
+func (a *app) askEarly(checking context.Context, cancel context.CancelCauseFunc, b *ui.Board, files []repo.Change) (end func()) {
+	ctx, stop := context.WithCancel(checking)
 	a.Forget()
 	b.Do(func() {
 		b.Question = "Apply this if the check finds no problem?"
@@ -469,7 +499,7 @@ func (a *app) askEarly(ctx context.Context, cancel context.CancelCauseFunc, b *u
 			case !ok:
 				return
 			case key == 'd':
-				a.details(&assist.Checked{Files: files})
+				a.Page(checking, "Details", detailed(&assist.Checked{Files: files})) // stays open if the check ends
 			case key == 'n':
 				cancel(errDeclined)
 				return
@@ -635,7 +665,17 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 				failed()
 				return
 			}
+			updates, again, err := a.session.Difference(ctx, j.system)
 			p.Do(func() {
+				if err == nil {
+					c.Updates, c.Again, c.Exact = updates, again, true
+					p.Heading, p.Rows = "What changes", rows(c)
+					if r != nil && r.silent {
+						if p.Note = ""; len(updates) == 0 {
+							p.Note = unchanged(c)
+						}
+					}
+				}
 				if p.Question != "" {
 					p.Question = "The build is done. Switch now?"
 					if time.Since(asked) > away {
@@ -687,10 +727,9 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 			a.Done()
 			return "", nil, nil
 		case key == 'd':
-			a.details(c)
-			if c.ByNOA { // the full list is above now
-				board.Do(func() { board.Rows = nil })
-			}
+			var lines []ui.Line
+			board.Do(func() { lines = detailed(c) }) // the end of the build changes the lists
+			a.Page(ctx, "Details", lines)
 		case key == 'n':
 			j.end()
 			r.end()
@@ -797,7 +836,11 @@ func (a *app) built(p *plan, c *assist.Checked, j *job) {
 	p.Do(func() {
 		p.Refresh = nil
 		if j.err == nil {
-			p.build.End(ui.Done, fmt.Sprintf("%d of %d done", items(c), items(c)))
+			text := fmt.Sprintf("%d of %d done", items(c), items(c))
+			if items(c) == 0 {
+				text = "nothing left to do"
+			}
+			p.build.End(ui.Done, text)
 			return
 		}
 		text := "did not work"
@@ -1020,6 +1063,9 @@ const carryOut = "carry-out-as-root"
 func items(c *assist.Checked) int { return len(c.Plan.Fetch) + len(c.Plan.Build) }
 
 func size(c *assist.Checked) string {
+	if items(c) == 0 {
+		return "everything is already on this computer"
+	}
 	build := fmt.Sprintf("%d to build", len(c.Plan.Build))
 	if len(c.Plan.Fetch) == 0 {
 		return build
@@ -1086,24 +1132,87 @@ func tail(s string, n int) string {
 	return strings.Join(lines[max(0, len(lines)-n):], "\n")
 }
 
-func (a *app) details(c *assist.Checked) {
-	if c.ByNOA {
-		a.Note(c.Describe(1000))
+// detailed lists everything that is known about a change.
+func detailed(c *assist.Checked) []ui.Line {
+	var out []ui.Line
+	part := func(title string, lines ...ui.Line) {
+		if len(lines) == 0 {
+			return
+		}
+		if len(out) > 0 {
+			out = append(out, ui.Line{})
+		}
+		out = append(append(out, ui.Line{Kind: ui.Head, Text: title}), lines...)
+	}
+	names := func(paths []string) []ui.Line {
+		var all []string
+		for _, p := range paths {
+			all = append(all, strings.TrimSuffix(nix.Name(p), ".drv"))
+		}
+		slices.Sort(all)
+		var lines []ui.Line
+		for _, n := range slices.Compact(all) {
+			lines = append(lines, ui.Line{Text: "    " + assist.Printable(n)})
+		}
+		return lines
+	}
+
+	var programs, parts, sources []ui.Line
+	for _, u := range c.Updates {
+		l := ui.Line{Text: assist.Printable(fmt.Sprintf("    %-32s %s → %s", u.Name, u.From, u.To))}
+		if u.Direct {
+			programs = append(programs, l)
+		} else {
+			parts = append(parts, l)
+		}
+	}
+	part(fmt.Sprintf("Your programs that get a new version (%d)", len(programs)), programs...)
+	part(fmt.Sprintf("What they and the system use, in a new version (%d)", len(parts)), parts...)
+	if c.ByNOA && len(c.Updates) == 0 {
+		text := "    none"
+		if !c.Exact {
+			text = "    none so far, noa knows for sure when the build is done"
+		}
+		part("Programs that get a new version", ui.Line{Text: text})
 	}
 	for _, f := range c.Files {
 		if filepath.Base(f.Path) == "flake.lock" {
-			if !c.ByNOA {
-				a.Note(c.Describe(1000))
+			moved, _, _ := nix.CompareLocks(f.Before, f.After) // the diff would be unreadable
+			for _, m := range moved {
+				sources = append(sources, ui.Line{Text: "    " + assist.Printable(m.String())})
 			}
 			continue
 		}
 		text, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
-			A: difflib.SplitLines(string(f.Before)), B: difflib.SplitLines(string(f.After)),
-			FromFile: f.Path, ToFile: f.Path, Context: 3,
+			A: difflib.SplitLines(string(f.Before)), B: difflib.SplitLines(string(f.After)), Context: 3,
 		})
 		if err != nil {
-			text = f.Path + ": " + err.Error()
+			text = err.Error()
 		}
-		a.Raw(assist.Printable(text))
+		var lines []ui.Line
+		for l := range strings.SplitSeq(strings.TrimRight(assist.Printable(text), "\n"), "\n") {
+			kind := ui.Plain
+			switch {
+			case strings.HasPrefix(l, "+++") || strings.HasPrefix(l, "---"):
+				continue // the title names the file
+			case strings.HasPrefix(l, "+"):
+				kind = ui.Added
+			case strings.HasPrefix(l, "-"):
+				kind = ui.Removed
+			case strings.HasPrefix(l, "@@"):
+				kind = ui.Minor
+			}
+			lines = append(lines, ui.Line{Kind: kind, Text: "    " + l})
+		}
+		part(assist.Printable(f.Path), lines...)
 	}
+	part("Newer sources", sources...)
+	var again []ui.Line
+	for _, n := range c.Again {
+		again = append(again, ui.Line{Text: "    " + assist.Printable(n)})
+	}
+	part(fmt.Sprintf("Made anew in the same version (%d)", len(again)), again...)
+	part(fmt.Sprintf("Downloads (%d, %.0f MB)", len(c.Plan.Fetch), float64(c.Plan.Download)/1e6), names(c.Plan.Fetch)...)
+	part(fmt.Sprintf("Built on this computer (%d)", len(c.Plan.Build)), names(c.Plan.Build)...)
+	return out
 }

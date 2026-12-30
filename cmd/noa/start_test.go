@@ -2,9 +2,13 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/noa-nix/noa/internal/assist"
 	"github.com/noa-nix/noa/internal/command"
+	"github.com/noa-nix/noa/internal/nix"
+	"github.com/noa-nix/noa/internal/repo"
 )
 
 func TestSplit(t *testing.T) {
@@ -37,5 +41,38 @@ func TestWaiting(t *testing.T) {
 	}
 	if got := (waiting{}).String(); got != "none" {
 		t.Error(got)
+	}
+}
+
+func TestAnUpdateWithoutNewVersions(t *testing.T) {
+	if got := unchanged(&assist.Checked{Exact: true}); !strings.Contains(got, "None of your programs") || !strings.Contains(got, "manual") {
+		t.Error(got)
+	}
+	if got := unchanged(&assist.Checked{Again: []string{"a", "b", "c", "d"}}); !strings.Contains(got, "a, b, c and 1 more") || strings.Contains(got, "None of") {
+		t.Error(got)
+	}
+}
+
+func TestDetails(t *testing.T) {
+	lock := func(at string) []byte {
+		return []byte(`{"root":"r","nodes":{"r":{"inputs":{"nixpkgs":"n"}},"n":{"locked":{"rev":"` + at + `","lastModified":` + at + `}}}}`)
+	}
+	c := &assist.Checked{
+		Updates: []nix.Change{{Name: "firefox", From: "1", To: "2", Direct: true}, {Name: "zlib", From: "3", To: "4"}},
+		Files:   []repo.Change{{Path: "flake.lock", Before: lock("0"), After: lock("86400")}, {Path: "a.nix", Before: []byte("old\n"), After: []byte("new\x1b[2J\n")}},
+		Plan:    nix.Plan{Build: []string{"/nix/store/00000000000000000000000000000000-etc.drv"}, Fetch: []string{"/nix/store/00000000000000000000000000000000-firefox-2"}},
+	}
+	var out []string
+	for _, l := range detailed(c) {
+		out = append(out, l.Text)
+	}
+	text := strings.Join(out, "\n")
+	for _, want := range []string{"new version (1)\n    firefox", "1 → 2", "3 → 4", "a.nix", "-old", "+new", "nixpkgs +1 day", "Downloads (1", "    firefox-2", "Built on this computer (1)", "    etc"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "\x1b") || strings.Contains(text, ".drv") || strings.Contains(text, "lastModified") {
+		t.Error(text)
 	}
 }

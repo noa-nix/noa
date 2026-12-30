@@ -19,7 +19,8 @@ func versionsOf(paths []string) versions {
 	v := versions{}
 	for _, p := range paths {
 		name, version := SplitName(Name(p))
-		if version == "" || strings.HasPrefix(name, "nixos-system-") {
+		// NixOS collects its settings for D-Bus in a folder called dbus-1
+		if version == "" || strings.HasPrefix(name, "nixos-system-") || Name(p) == "dbus-1" {
 			continue
 		}
 		if v[name] == nil {
@@ -81,6 +82,20 @@ func Compare(running, next, direct []string, partial bool) []Change {
 		}
 		return cmp.Compare(a.Name, b.Name)
 	})
+	return out
+}
+
+// Again lists what is built or fetched although the running system already has
+// it in the same version, for example because a library of it changed.
+func Again(running, next []string) []string {
+	old := versionsOf(running)
+	var out []string
+	for name, versions := range versionsOf(next) {
+		if len(minus(versions, old[name])) == 0 {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 
