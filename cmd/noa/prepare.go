@@ -111,11 +111,11 @@ func (a *app) prepareUpdate(ctx context.Context, inputs []string) error {
 			return nil
 		}
 		a.Note("There is nothing new.")
-		return forgetPrepared()
+		return errors.Join(forgetPrepared(), publish(nil))
 	}
 	// Only searching is light work. Somebody who types the command wants it now.
 	wait := func() error {
-		if a.Interactive {
+		if a.Interactive || os.Getenv(atOnce) != "" {
 			return nil
 		}
 		return untilIdle(ctx)
@@ -135,18 +135,18 @@ func (a *app) prepareUpdate(ctx context.Context, inputs []string) error {
 			return a.postponed(err)
 		}
 	}
-	if _, err := s.BuildAndKeep(ctx, c, preparedLink()); err != nil {
+	system, err := s.BuildAndKeep(ctx, c, preparedLink())
+	if err != nil {
 		return a.unfit(ctx, err)
 	}
 	out := prepared{State: state, At: time.Now(), Moved: moved, Updated: updated, Missed: missed, Files: map[string][]byte{}, Drv: c.Drv}
 	for _, f := range c.Files {
 		out.Files[f.Path] = f.After
 	}
-	data, err := json.Marshal(out)
-	if err != nil {
+	if err := writeFile(preparedFile(), out); err != nil {
 		return err
 	}
-	if err := os.WriteFile(preparedFile(), data, 0o600); err != nil {
+	if err := a.announce(ctx, system); err != nil {
 		return err
 	}
 	a.Note("The update is ready: noa update")
@@ -168,8 +168,13 @@ func (a *app) unfit(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	a.Note("The update needs a repair, which noa update can do with you:\n" + assist.Cause(err))
-	return forgetPrepared()
+	if offline(ctx) { // says nothing about the update
+		a.Note("The internet connection was lost, so nothing was prepared.")
+		return forgetPrepared()
+	}
+	cause := assist.Cause(err)
+	a.Note("The update needs a repair, which noa update can do with you:\n" + cause)
+	return errors.Join(forgetPrepared(), publish(broken(a.host, cause)))
 }
 
 func readPrepared() (*prepared, error) {

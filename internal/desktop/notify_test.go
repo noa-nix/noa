@@ -124,3 +124,5 @@ func TestTellWithoutADesktop(t *testing.T) {
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/does/not/exist")
 	Tell("a", "b")
 }
+
+func writeProgram(path string) error { return os.WriteFile(path, []byte("#!/bin/sh\n"), 0o700) }

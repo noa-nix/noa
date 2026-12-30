@@ -24,6 +24,7 @@ For common tasks there are commands:
 | `noa continue [message...]` | Goes on with the last conversation |
 | `noa search <words...>` | Searches for programs, without AI |
 | `noa prepare` | Gets the next update ready without switching to it, for a timer |
+| `noa tray` | Shows an icon while an update is ready, see [Icon in the system tray](./configuration.md#icon-in-the-system-tray) |
 | `noa history [number]` | Lists earlier systems, or everything that changed since one |
 | `noa rollback [number]` | Goes back to the previous system, or to a certain one |
 

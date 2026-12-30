@@ -8,6 +8,8 @@ self:
 }:
 let
   cfg = config.programs.noa;
+  # noa uses the programs of the system and of the user, such as nix and git
+  path = lib.mkForce "/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
   yaml = pkgs.formats.yaml { };
 in
 {
@@ -48,10 +50,14 @@ in
         '';
       };
     };
+    tray.enable = lib.mkEnableOption ''
+      an icon in the system tray while an update is ready. This also turns on
+      {option}`programs.noa.prepare.enable`, which finds the updates'';
   };
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ cfg.package ];
+    programs.noa.prepare.enable = lib.mkIf cfg.tray.enable (lib.mkDefault true);
     environment.etc."noa/config.yaml" = lib.mkIf (cfg.settings != { }) {
       source = yaml.generate "noa-config.yaml" cfg.settings;
     };
@@ -70,36 +76,47 @@ in
       serviceConfig.Slice = lib.mkDefault "nixdaemon.slice";
     };
 
-    systemd.user = lib.mkIf cfg.prepare.enable {
-      slices.noa = {
-        description = "Work of noa in the background";
-        sliceConfig.CPUWeight = "idle";
+    systemd.user.services.noa-tray = lib.mkIf cfg.tray.enable {
+      description = "Icon that shows when a NixOS update is ready";
+      wantedBy = [ "graphical-session.target" ];
+      partOf = [ "graphical-session.target" ];
+      after = [ "graphical-session.target" ];
+      unitConfig.ConditionUser = "!@system"; # not for the login screen
+      environment.PATH = path;
+      serviceConfig = {
+        ExecStart = "${lib.getExe cfg.package} tray";
+        Restart = "on-failure";
+        RestartSec = 5;
       };
-      services.noa-prepare = {
-        description = "Get the next NixOS update ready";
-        unitConfig = {
-          ConditionUser = "!@system"; # not for the login screen
-          ConditionACPower = lib.mkIf (!cfg.prepare.onBattery) true;
-        };
-        # noa uses the programs of the system and of the user, such as nix and git
-        environment.PATH = lib.mkForce "/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
-        serviceConfig = {
-          Type = "oneshot";
-          ExecStart = "${lib.getExe cfg.package} prepare";
-          Slice = "noa.slice";
-          CPUSchedulingPolicy = "idle";
-          IOSchedulingClass = "idle";
-        };
-        # An update that noa itself activates must not start or stop it
-        restartIfChanged = false;
+    };
+
+    systemd.user.slices.noa = lib.mkIf cfg.prepare.enable {
+      description = "Work of noa in the background";
+      sliceConfig.CPUWeight = "idle";
+    };
+    systemd.user.services.noa-prepare = lib.mkIf cfg.prepare.enable {
+      description = "Get the next NixOS update ready";
+      unitConfig = {
+        ConditionUser = "!@system"; # not for the login screen
+        ConditionACPower = lib.mkIf (!cfg.prepare.onBattery) true;
       };
-      timers.noa-prepare = {
-        description = "Get the next NixOS update ready";
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnCalendar = cfg.prepare.dates;
-          Persistent = true; # catch up if the computer was off
-        };
+      environment.PATH = path;
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${lib.getExe cfg.package} prepare";
+        Slice = "noa.slice";
+        CPUSchedulingPolicy = "idle";
+        IOSchedulingClass = "idle";
+      };
+      # An update that noa itself activates must not start or stop it
+      restartIfChanged = false;
+    };
+    systemd.user.timers.noa-prepare = lib.mkIf cfg.prepare.enable {
+      description = "Get the next NixOS update ready";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = cfg.prepare.dates;
+        Persistent = true; # catch up if the computer was off
       };
     };
   };

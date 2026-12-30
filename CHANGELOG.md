@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- `noa tray` shows an icon in the system tray while an update is ready, or if the next one cannot be built. A click opens noa in a terminal, where you decide as before. `programs.noa.tray.enable` starts it with your desktop and turns on the timer that finds the updates.
+
 ## 0.5.1
 
 - The timer checks and builds an update only once the computer is idle, and gives way to all other programs. This includes what Nix builds; `programs.noa.prepare.idleBuilds = false` leaves that as it was.

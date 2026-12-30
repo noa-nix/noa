@@ -68,6 +68,30 @@ To see what it did last: `journalctl --user -u noa-prepare`.
 !!! note
     Private sources that need an SSH key from a password manager give no answer here, because nobody is there to unlock it. They stay as they are, and noa tells you. To update one of them, name it: `noa update <source>`.
 
+## Icon in the System Tray
+
+`noa tray` tells you about the result of `noa prepare`, so that you do not have to look for updates yourself. To start it with your desktop, turn it on in your NixOS configuration:
+
+```nix
+programs.noa = {
+  enable = true;
+  tray.enable = true; # also turns on prepare.enable
+};
+```
+
+| Icon | Meaning | A click |
+|------|---------|---------|
+| None | There is nothing to do | |
+| With a green dot | An update is ready | Opens `noa update` in a terminal |
+| With a warning sign | The next update cannot be built. Your system stays as it is | Shows the reason in a terminal, and offers to look for a solution |
+
+The icon changes nothing by itself. You also get one notification for each update. In the menu of the icon you can look for newer versions right away, or hide the icon until the next update.
+
+noa opens the terminal named in the variable `TERMINAL`, or else the first common one that it finds.
+
+!!! note
+    KDE Plasma and most other desktops show the icon without further settings. GNOME needs an extension for such icons, for example AppIndicator. Without it, you only get the notification.
+
 ## AI Services
 
 | Kind | Needs | Costs |

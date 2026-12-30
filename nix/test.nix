@@ -99,6 +99,8 @@ testers.runNixOSTest {
       environment.systemPackages = [
         python
         pkgs.git
+        # Notes what the icon in the system tray opens
+        (pkgs.writeShellScriptBin "xterm" "echo \"$@\" > /tmp/opened")
       ];
       environment.etc."systems.json".text = builtins.toJSON {
         name = base.name;
@@ -121,7 +123,7 @@ testers.runNixOSTest {
       programs.noa = {
         enable = true;
         package = noa;
-        prepare.enable = true;
+        tray.enable = true; # and with it the timer
         settings = {
           host = "box";
           repo = "/home/alice/config";
@@ -285,6 +287,16 @@ testers.runNixOSTest {
             assert "the change was taken back" in out and "nothing to push" in out, out
             assert alice("git -C remote rev-parse HEAD") == before and pushed()
 
+        def bus(*words):
+            return machine.succeed("busctl --user -M alice@.host -- " + shlex.join(words))
+
+        def icon():
+            found = re.findall(r"org\.kde\.StatusNotifierItem-\S+", bus("list"))
+            return found[0] if found else None
+
+        def click(entry):
+            bus("call", icon(), "/MenuBar", "com.canonical.dbusmenu", "Event", "isvu", str(entry), "clicked", "i", "0", "0")
+
         with subtest("a prepared update is used as long as the configuration is the same"):
             alice("git -C news commit -q --allow-empty -m four")
             before = state()
@@ -293,6 +305,8 @@ testers.runNixOSTest {
             machine.wait_for_unit("noa-prepare.timer", "alice")
             asked = machine.succeed("cat /tmp/asked")
             assert asked, "the requests before this one were not counted"
+            machine.succeed("systemctl --user -M alice@.host start noa-tray.service")
+            assert not icon()
             machine.succeed("systemctl --user -M alice@.host start noa-prepare.service")
             assert machine.succeed("cat /tmp/asked") == asked, "the AI was asked"
             for group in ["nixdaemon.slice", "user.slice/user-1000.slice/user@1000.service/noa.slice"]:
@@ -300,12 +314,30 @@ testers.runNixOSTest {
             journal = machine.succeed("journalctl -o cat _SYSTEMD_USER_UNIT=noa-prepare.service")
             assert "The update is ready" in journal, journal
             assert state() == before
+            retry(lambda _: bool(icon()))
+            assert "An update for box is ready" in bus("get-property", icon(), "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Title")
+            menu = bus("call", icon(), "/MenuBar", "com.canonical.dbusmenu", "GetLayout", "iias", "0", "-1", "0")
+            assert "Update now" in menu and "Check again" in menu, menu
+            click(1)
+            machine.wait_for_file("/tmp/opened")
+            assert "/bin/noa opened-from-tray" in machine.succeed("cat /tmp/opened")
             alice("git -C news commit -q --allow-empty -m five")
             assert "prepared today" in noa("update", "n")
             assert "prepared today" in noa("update", "y")
             assert state()[0] == before[0] + 1 and state()[1] != before[1]
+            retry(lambda _: not icon())  # the update is active
             out = noa("update", "n")  # five was not there yet, and the configuration is another one
             assert "prepared today" not in out and "Nothing was changed" in out, out
+
+        with subtest("the icon stays away after the user hid it"):
+            machine.succeed("systemctl --user -M alice@.host start noa-prepare.service")
+            retry(lambda _: bool(icon()))
+            click(3)
+            retry(lambda _: not icon())
+            machine.succeed("systemctl --user -M alice@.host restart noa-tray.service")
+            machine.sleep(2)
+            machine.succeed("systemctl --user -M alice@.host is-active noa-tray.service")
+            assert not icon()
 
         with subtest("the change stays active if it cannot be pushed"):
             alice("mv remote gone")

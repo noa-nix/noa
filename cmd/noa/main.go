@@ -62,6 +62,9 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	if len(args) == 1 && args[0] == carryOut {
 		return carryOutOrder()
 	}
+	if len(args) == 1 && args[0] == fromTray {
+		return openedFromTray(ctx, u)
+	}
 	args, dry, help, err := words(args)
 	if err != nil {
 		return err
@@ -100,6 +103,9 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 		}
 	}
 
+	if len(args) == 1 && args[0] == "tray" {
+		return tray(ctx, u)
+	}
 	args = correct(ctx, u, args, commands)
 	cmd, rest := command.Match(commands, args)
 	prompt := strings.Join(rest, " ")
