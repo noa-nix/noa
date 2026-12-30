@@ -81,6 +81,32 @@ func call(t *testing.T, s *Session, tool string, args map[string]string) (string
 	return "", nil
 }
 
+func TestToolsLeaveUncommittedFilesAlone(t *testing.T) {
+	s := session(t)
+	if err := os.WriteFile(filepath.Join(s.Repo.Root, "host.nix"), []byte("{ mine = 1; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(s.Repo.Root, "box", t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tool, args := range map[string]map[string]string{
+		"write_file":  {"path": "./host.nix", "content": "x"},
+		"edit_file":   {"path": "host.nix", "old_text": "1", "new_text": "2"},
+		"delete_file": {"path": "host.nix"},
+	} {
+		if _, err := call(t, s, tool, args); err == nil || !strings.Contains(err.Error(), "not committed") {
+			t.Error(tool, err)
+		}
+	}
+	if _, err := call(t, s, "read_file", map[string]string{"path": "host.nix"}); err != nil {
+		t.Error(err)
+	}
+	if files, err := s.Copy.Changes(); err != nil || len(files) > 0 {
+		t.Error(files, err)
+	}
+}
+
 func TestToolsStayInside(t *testing.T) {
 	s := session(t)
 	for _, p := range []string{"../x", "/etc/passwd", "secrets/a.nix", "./secrets/../secrets/a.nix", "link.nix", "."} {

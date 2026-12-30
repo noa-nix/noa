@@ -248,6 +248,25 @@ testers.runNixOSTest {
             assert alice("git -C config status --short") == ""
             machine.succeed("grep good /etc/marker")
 
+        with subtest("noa makes the plan again if the configuration changed meanwhile"):
+            machine.succeed("grep good /etc/marker")
+            before = commits()
+            out = noa("host.nix := warn", "M", "y")
+            assert "now makes the plan again" in out and "It is active" in out, out
+            machine.succeed("grep warn /etc/marker")
+            assert commits() == before + 2
+            assert "noa: host.nix := warn" in alice("git -C config log -1 --format=%s")
+            assert "Done. It is active" in noa("host.nix := good", "y")
+
+        with subtest("noa says early that it cannot save next to changes of the user"):
+            for file, request in [("host.nix", "host.nix := warn"), ("flake.lock", "update")]:
+                before = state()
+                alice(f"echo >> config/{file}")
+                out = noa(request)
+                assert "Download and build" not in out and state() == before, out
+                assert request != "update" or "commit -m" in out, out
+                alice(f"git -C config checkout -q {file}")
+
         with subtest("a service that fails does not undo the change"):
             out = noa("host.nix := warn", "y")
             assert "It is active, but something did not start" in out, out
@@ -366,7 +385,7 @@ testers.runNixOSTest {
             machine.succeed("git config --system safe.directory '*'")
             before = state()
             out = noa("host.nix := warn", "y", "wrong", "wrong", "wrong")
-            assert "nothing was changed" in out, out
+            assert "Nothing was changed" in out, out
             assert state() == before, (state(), before)
             out = noa("host.nix := warn", "y", "correct-horse")
             assert "It is active, but something did not start" in out, out

@@ -87,6 +87,36 @@ func TestCommitOnlyOwnChanges(t *testing.T) {
 	run(t, r.Root, "fsck", "--strict")
 }
 
+func TestUncommittedNamesTheCommands(t *testing.T) {
+	text := (&Uncommitted{"/etc/nixos", "it's new.nix"}).Error()
+	if !strings.Contains(text, `git -C /etc/nixos add -- 'it'\''s new.nix'`) {
+		t.Error(text)
+	}
+}
+
+func TestCommitted(t *testing.T) {
+	r, _ := setup(t)
+	put(t, r.Root, "a.nix", "mine\n")
+	put(t, r.Root, "mine.nix", "mine\n")
+	run(t, r.Root, "add", "mine.nix")
+	if err := os.Remove(filepath.Join(r.Root, "a/b/c.nix")); err != nil {
+		t.Fatal(err)
+	}
+	c, err := r.Copy(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Committed("flake.nix", "not/there.nix"); err != nil {
+		t.Error(err)
+	}
+	for _, p := range []string{"a.nix", "mine.nix", "a/b/c.nix"} {
+		var u *Uncommitted
+		if err := c.Committed("flake.nix", p); !errors.As(err, &u) || u.Path != p {
+			t.Error(p, err)
+		}
+	}
+}
+
 func TestStagedWorkOfTheUserStaysOut(t *testing.T) {
 	r, _ := setup(t)
 	put(t, r.Root, "mine.nix", "mine\n")

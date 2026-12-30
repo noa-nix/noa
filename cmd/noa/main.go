@@ -26,7 +26,13 @@ var version = "dev"
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	u := ui.New()
-	err := run(ctx, u, os.Args[1:])
+	args := os.Args[1:]
+	err := run(ctx, u, args)
+	// Somebody else changed the configuration, so the plan has to be made again
+	for again, tries := (*outdated)(nil), 0; errors.As(err, &again) && tries < 2; tries++ {
+		u.Warn("\nYour configuration changed while noa was working on it, so nothing was applied.\nnoa now makes the plan again and asks you once more.\n")
+		err = run(ctx, u, again.args)
+	}
 	stop()
 	switch {
 	case errors.Is(err, context.Canceled):
@@ -58,7 +64,18 @@ func words(args []string) (rest []string, dry, help bool, err error) {
 	return rest, dry, help, nil
 }
 
-func run(ctx context.Context, u *ui.UI, args []string) error {
+// outdated means that the configuration changed after noa had read it.
+type outdated struct {
+	error
+	args []string // to try it again
+}
+
+func (o *outdated) Unwrap() error { return o.error }
+
+// planAgain is what noa says instead of the user if it continues by itself.
+const planAgain = "The configuration changed while you were working, so your last change was not applied. Read the files again and make the same change on the new state."
+
+func run(ctx context.Context, u *ui.UI, args []string) (err error) {
 	if len(args) == 1 && args[0] == carryOut {
 		return carryOutOrder()
 	}
@@ -157,7 +174,18 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 		return err
 	}
 	defer s.Close()
-	a := &app{UI: u, dry: dry, push: cfg.Push, session: s, title: strings.Join(args, " "), host: cfg.Host,
+	var a *app
+	updates := slices.Contains(cmd.Steps, "update-inputs")
+	defer func() {
+		if errors.Is(err, repo.ErrMoved) {
+			next := args
+			if !updates && a.talk != nil && len(a.talk.History) > 1 {
+				next = []string{"continue", planAgain}
+			}
+			err = &outdated{err, next}
+		}
+	}()
+	a = &app{UI: u, dry: dry, push: cfg.Push, session: s, title: strings.Join(args, " "), host: cfg.Host,
 		times: loadTimes(filepath.Join(cache, "noa", "times.json"))}
 	s.Notify, s.UseGH, s.Inputs = a.notify, cfg.UseGHLogin, cfg.Inputs
 	if fixed != nil && place.Kind != repo.NoFlake {
@@ -188,7 +216,7 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 		return err
 	}
 	if earlier != nil {
-		if prompt != "" {
+		if a.title = earlier.Title; prompt != "" && prompt != planAgain {
 			a.title = prompt
 		}
 		if prompt, err = a.resume(ctx, earlier, prompt); err != nil || prompt == "" {
@@ -196,7 +224,6 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 		}
 	}
 	defer a.keepConversation(cmd, len(a.talk.History))
-	updates := slices.Contains(cmd.Steps, "update-inputs")
 	if updates {
 		next, err := a.update(ctx, cfg.Inputs, rest, prompt, cmd.Explains)
 		if err != nil || next == "" {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- If your configuration changes while noa works on it, noa makes the plan again and asks once more, instead of giving up.
+- noa leaves files alone that have changes you have not committed, and uses another one if possible. Otherwise it tells you before it builds anything, with the commands that help.
+- The AI no longer mentions commands that noa does not have.
+
 ## 0.6.0
 
 - `noa tray` shows an icon in the system tray while an update is ready, or if the next one cannot be built. A click opens noa in a terminal, where you decide as before. `programs.noa.tray.enable` starts it with your desktop and turns on the timer that finds the updates.

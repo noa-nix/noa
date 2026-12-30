@@ -18,6 +18,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         message = {"role": "assistant", "content": "Prepared."}
         # What the user says when a conversation goes on
         said = last["content"].split("The user now says: ")[-1]
+        if said.startswith("The configuration changed while"):
+            said = [m["content"] for m in body["messages"] if m["role"] == "user" and " := " in m["content"]][0]
         if last["role"] == "tool" and body["messages"][-2]["tool_calls"][0]["function"]["name"] == "read_log":
             message["content"] = "The log says: " + said
         elif last["role"] == "user" and said == "how many":

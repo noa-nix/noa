@@ -1,8 +1,10 @@
 """Uses noa like a person at a terminal: drive.py <noa> <request> <answer>...
 
 A single letter answers noa, a capital one only once the check is done, and d
-looks at the details. S agrees to the setup, and anything longer is a password for sudo."""
+looks at the details. S agrees to the setup, M commits
+something else before it says yes, and anything longer is a password for sudo."""
 import os
+import subprocess
 import sys
 
 import pexpect
@@ -18,6 +20,11 @@ for answer in sys.argv[3:]:
     if answer == "S":
         child.expect("Set this up")
         child.sendline("y")
+        continue
+    if answer == "M":
+        child.expect("Apply this")
+        subprocess.run(["git", "-C", os.path.expanduser("~/config"), "commit", "-q", "--allow-empty", "-m", "meanwhile"], check=True)
+        child.send("y")
         continue
     if answer.isupper():
         child.expect(r"Apply this\?")

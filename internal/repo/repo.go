@@ -14,6 +14,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -300,6 +301,67 @@ func (c *Copy) Changes() ([]Change, error) {
 	return out, nil
 }
 
+// Uncommitted means that a file has changes of the user that are not in Git. A
+// commit of noa would swallow them.
+type Uncommitted struct{ Root, Path string }
+
+func (u *Uncommitted) Error() string {
+	name, in := quoted(u.Path), "git -C "+quoted(u.Root)+" "
+	return u.Path + ` has changes that are not committed in Git, and noa would have to change the same file. It leaves the file alone, so that your changes and those of noa do not get mixed up.
+
+To see your changes:
+   ` + in + "diff HEAD -- " + name + `
+To keep them, commit them and repeat your request:
+   ` + in + "add -- " + name + `
+   ` + in + `commit -m "Describe your change" -- ` + name
+}
+
+// quoted writes a path for the shell, plainly if possible.
+func quoted(path string) string {
+	if !regexp.MustCompile(`[^\w@%+=:,./-]`).MatchString(path) {
+		return path
+	}
+	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+}
+
+// committed makes sure that the content with this sum is the one in Git.
+func (r *Repo) committed(parent *object.Commit, path string, sum [32]byte, exists bool) error {
+	f, err := parent.File(path)
+	if errors.Is(err, object.ErrFileNotFound) {
+		if exists {
+			return &Uncommitted{r.Root, path}
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s, err := f.Contents()
+	if err != nil {
+		return err
+	}
+	if !exists || sha256.Sum256([]byte(s)) != sum {
+		return &Uncommitted{r.Root, path}
+	}
+	return nil
+}
+
+// Committed returns an Uncommitted error if noa could not save a change of one
+// of these files.
+func (c *Copy) Committed(paths ...string) error {
+	parent, err := c.repo.git.CommitObject(c.head)
+	if err != nil {
+		return err
+	}
+	for _, p := range paths {
+		sum, exists := c.sums[p]
+		if err := c.repo.committed(parent, p, sum, exists); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ErrMoved means the repository changed after it was copied.
 var ErrMoved = errors.New("your configuration changed in the meantime")
 
@@ -391,17 +453,8 @@ func (c *Copy) commit(changes []Change, message string, author *object.Signature
 		if r.Protected(ch.Path) {
 			return nil, fmt.Errorf("%s is encrypted in Git, noa does not change it", ch.Path)
 		}
-		// The commit must not swallow edits the user has not committed
-		if committed, err := parent.File(ch.Path); err == nil {
-			s, err := committed.Contents()
-			if err != nil {
-				return nil, err
-			}
-			if s != string(ch.Before) {
-				return nil, fmt.Errorf("%s has changes you have not committed yet; commit them first", ch.Path)
-			}
-		} else if ch.Before != nil {
-			return nil, fmt.Errorf("%s is new and not committed yet; commit it first", ch.Path)
+		if err := r.committed(parent, ch.Path, sha256.Sum256(ch.Before), ch.Before != nil); err != nil {
+			return nil, err
 		}
 	}
 

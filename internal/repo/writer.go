@@ -93,6 +93,9 @@ func (w Writer) do(o *order) (*saved, error) {
 	}
 	out, err := w.AsRoot(data)
 	if err != nil {
+		if strings.Contains(err.Error(), ErrMoved.Error()) { // only the text comes back
+			return nil, ErrMoved
+		}
 		return nil, err
 	}
 	var res *saved

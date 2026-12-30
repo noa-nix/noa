@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 
 	"github.com/noa-nix/noa/internal/agent"
+	"github.com/noa-nix/noa/internal/repo"
 )
 
 const maxOutput = 24 << 10
@@ -147,8 +148,25 @@ func (s *Session) searchFiles(_ context.Context, a map[string]string) (string, e
 	return strings.Join(out[:min(len(out), 100)], "\n"), nil
 }
 
+// editable resolves a file that the AI wants to change. It hears right away if
+// noa could not save the result.
+func (s *Session) editable(path string) (string, error) {
+	p, err := s.resolve(path, true)
+	if err != nil {
+		return "", err
+	}
+	var mine *repo.Uncommitted
+	if err := s.Copy.Committed(filepath.Clean(path)); errors.As(err, &mine) {
+		return "", fmt.Errorf("%s has changes of the user that are not committed in Git, so noa cannot save a change to it. "+
+			"Use another file that fits. If only this one does, or if these changes are what breaks the configuration, change nothing and tell the user in one sentence which file they have to commit or correct first", path)
+	} else if err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
 func (s *Session) editFile(ctx context.Context, a map[string]string) (string, error) {
-	p, err := s.resolve(a["path"], true)
+	p, err := s.editable(a["path"])
 	if err != nil {
 		return "", err
 	}
@@ -166,7 +184,7 @@ func (s *Session) editFile(ctx context.Context, a map[string]string) (string, er
 }
 
 func (s *Session) writeFile(ctx context.Context, a map[string]string) (string, error) {
-	p, err := s.resolve(a["path"], true)
+	p, err := s.editable(a["path"])
 	if err != nil {
 		return "", err
 	}
@@ -180,7 +198,7 @@ func (s *Session) writeFile(ctx context.Context, a map[string]string) (string, e
 }
 
 func (s *Session) deleteFile(ctx context.Context, a map[string]string) (string, error) {
-	p, err := s.resolve(a["path"], true)
+	p, err := s.editable(a["path"])
 	if err != nil {
 		return "", err
 	}

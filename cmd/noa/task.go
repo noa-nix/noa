@@ -102,6 +102,9 @@ func (a *app) update(ctx context.Context, inputs, names []string, prompt string,
 		}
 		return "about a minute left, judging by past runs"
 	}
+	if err := a.session.Copy.Committed(a.session.Repo.Lock()); err != nil {
+		return "", saving(err)
+	}
 	p.find.Start("Looking for updates")
 	a.said = time.Now()
 	p.Refresh = func() {
@@ -678,6 +681,14 @@ const away = 20 * time.Second
 // next message for the AI, or why the build failed.
 func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark) (next string, broken, err error) {
 	defer func() { r.end() }()
+	var paths []string
+	for _, f := range c.Files {
+		paths = append(paths, f.Path)
+	}
+	if err := a.session.Copy.Committed(paths...); err != nil {
+		a.Keep()
+		return "", nil, saving(err)
+	}
 	if len(c.Hosts) > 0 {
 		a.Note("Building it also downloads directly from: " + assist.Printable(strings.Join(c.Hosts, ", ")))
 	}
@@ -922,6 +933,9 @@ func (a *app) failure(p *plan, j *job) error {
 	return j.err
 }
 
+// saving explains why a change cannot be saved.
+func saving(err error) error { return fmt.Errorf("\nNothing was changed.\n\n%w", err) }
+
 func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, system string) error {
 	p.Do(func() { p.save.Start("") })
 	title := []rune(strings.ReplaceAll(a.title, "\n", " "))
@@ -932,9 +946,12 @@ func (a *app) apply(ctx context.Context, c *assist.Checked, p *plan, r *remark, 
 		commit, err = a.session.Copy.Commit(a.writer(ctx), c.Files, "noa: "+string(title)+"\n")
 	}
 	if err != nil {
-		p.Do(func() { p.save.End(ui.Failed, "did not work") })
+		p.Do(func() {
+			p.save.End(ui.Failed, "did not work")
+			p.activate.End(ui.Waiting, "not started, your system stays as it is")
+		})
 		a.Keep()
-		return fmt.Errorf("nothing was changed: %w", err)
+		return saving(err)
 	}
 	push := &ui.Stage{Name: "Push", Text: "when the new system is active"}
 	p.Do(func() {
