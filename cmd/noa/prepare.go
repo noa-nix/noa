@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/noa-nix/noa/internal/assist"
+	"github.com/noa-nix/noa/internal/nix"
 	"github.com/noa-nix/noa/internal/ui"
 )
 
@@ -24,6 +25,10 @@ type prepared struct {
 	Files   map[string][]byte
 	Drv     string
 }
+
+// patience is how long noa waits for a connection, and retry the pause between
+// two attempts.
+const patience, retry = 5 * time.Minute, 10 * time.Second
 
 // fresh is how long a prepared update is offered.
 const fresh = 24 * time.Hour
@@ -63,18 +68,35 @@ func (a *app) prepareUpdate(ctx context.Context, inputs []string) error {
 			return err
 		}
 	}
-	own, err := s.FindPackages(ctx)
-	if err != nil {
-		return err
-	}
-	moved, stale, err := s.UpdateInputs(ctx, inputs)
-	if err != nil {
-		return err
-	}
-	missed := slices.Concat(stale.Silent, stale.Limited)
-	for _, o := range own {
-		if o.Unanswered {
-			missed = append(missed, o.Name)
+	var own []*assist.Own
+	var moved string
+	var missed []string
+	for end := time.Now().Add(patience); ; {
+		if own, err = s.FindPackages(ctx); err != nil {
+			return err
+		}
+		var stale nix.Stale
+		if moved, stale, err = s.UpdateInputs(ctx, inputs); err != nil {
+			return err
+		}
+		missed = slices.Concat(stale.Silent, stale.Limited)
+		for _, o := range own {
+			if o.Unanswered {
+				missed = append(missed, o.Name)
+			}
+		}
+		if moved != "" || len(missed) == 0 || !offline(ctx) {
+			break
+		}
+		// After a login or a sleep, the network needs a moment
+		if time.Now().After(end) {
+			a.Note("There is no internet connection, so nothing was prepared.")
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retry):
 		}
 	}
 	p := &plan{Board: &ui.Board{}, own: &ui.Stage{}}
@@ -84,23 +106,21 @@ func (a *app) prepareUpdate(ctx context.Context, inputs []string) error {
 	}
 	if moved == "" && updated == "" {
 		if len(missed) > 0 {
-			return errors.New("Not checked, because there was no answer: " + assist.Printable(strings.Join(missed, ", ")))
+			a.Note("Nothing new, but there was no answer from: " + assist.Printable(strings.Join(missed, ", ")))
+			return nil
 		}
 		a.Note("There is nothing new.")
 		return forgetPrepared()
 	}
 	c, err := s.Check(ctx)
 	if err != nil {
-		if ctx.Err() == nil {
-			a.Note("The update needs a repair, which noa update can do with you.")
-		}
-		return err
+		return a.unfit(ctx, err)
 	}
 	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
 		return err
 	}
 	if _, err := s.BuildAndKeep(ctx, c, preparedLink()); err != nil {
-		return err
+		return a.unfit(ctx, err)
 	}
 	out := prepared{State: state, At: time.Now(), Moved: moved, Updated: updated, Missed: missed, Files: map[string][]byte{}, Drv: c.Drv}
 	for _, f := range c.Files {
@@ -115,6 +135,16 @@ func (a *app) prepareUpdate(ctx context.Context, inputs []string) error {
 	}
 	a.Note("The update is ready: noa update")
 	return nil
+}
+
+// unfit notes why an update cannot be prepared. That is no failure of the timer,
+// which would show up as a broken service.
+func (a *app) unfit(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	a.Note("The update needs a repair, which noa update can do with you:\n" + assist.Cause(err))
+	return forgetPrepared()
 }
 
 func readPrepared() (*prepared, error) {

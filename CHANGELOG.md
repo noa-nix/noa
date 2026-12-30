@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- The flake offers a NixOS module, `nixosModules.default`. `programs.noa.enable` installs noa, and `programs.noa.prepare.enable` gets updates ready every day. The timer is off unless you turn it on.
+
 ## 0.4.0
 
 - `noa prepare` searches, downloads and builds the next update without switching to it. With a timer, `noa update` then asks almost at once. See the documentation for how to set that up.

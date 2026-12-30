@@ -31,7 +31,7 @@ func TestFlakeInstallsNoa(t *testing.T) {
 		t.Error(got)
 	}
 	got := flakeFor("box", "x86_64-linux", append(base, itself))
-	if !strings.Contains(got, "inputs.noa.packages.x86_64-linux.default") || strings.Contains(got, "specialArgs") {
+	if !strings.Contains(got, "inputs.noa.nixosModules.default") || strings.Contains(got, "specialArgs") {
 		t.Error(got)
 	}
 	if got := flakeFor("box", "x86_64-linux", append(base, input{name: "home-manager"})); !strings.Contains(got, "specialArgs") {

@@ -9,6 +9,7 @@
   gnused,
   writeText,
   noa,
+  module,
   part, # the scenarios are split so that they can run at the same time
 }:
 let
@@ -82,6 +83,7 @@ testers.runNixOSTest {
       base = variant (marker "base");
     in
     {
+      imports = [ module ];
       nix.enable = true;
       nix.settings = {
         substituters = lib.mkForce [ ];
@@ -116,12 +118,23 @@ testers.runNixOSTest {
           system.preSwitchChecks.refuse = "echo this system refuses to start; exit 1";
         };
       };
-      environment.etc."noa/config.yaml".text = ''
-        host: box
-        repo: /home/alice/config
-        providers:
-          - {kind: chat, name: Fake, url: "http://127.0.0.1:8765", models: {normal: fake}}
-      '';
+      programs.noa = {
+        enable = true;
+        package = noa;
+        prepare.enable = true;
+        settings = {
+          host = "box";
+          repo = "/home/alice/config";
+          providers = [
+            {
+              kind = "chat";
+              name = "Fake";
+              url = "http://127.0.0.1:8765";
+              models.normal = "fake";
+            }
+          ];
+        };
+      };
       systemd.services.fake-ai = {
         wantedBy = [ "multi-user.target" ];
         serviceConfig.ExecStart = "${python}/bin/python3 ${./fake-ai.py}";
@@ -275,7 +288,12 @@ testers.runNixOSTest {
         with subtest("a prepared update is used as long as the configuration is the same"):
             alice("git -C news commit -q --allow-empty -m four")
             before = state()
-            assert "The update is ready" in alice("${noa}/bin/noa prepare 2>&1")
+            machine.succeed("loginctl enable-linger alice")
+            machine.wait_for_unit("user@1000.service")
+            machine.wait_for_unit("noa-prepare.timer", "alice")
+            machine.succeed("systemctl --user -M alice@.host start noa-prepare.service")
+            journal = machine.succeed("journalctl -o cat _SYSTEMD_USER_UNIT=noa-prepare.service")
+            assert "The update is ready" in journal, journal
             assert state() == before
             alice("git -C news commit -q --allow-empty -m five")
             assert "prepared today" in noa("update", "n")

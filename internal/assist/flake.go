@@ -83,7 +83,8 @@ func flakeFor(host, system string, inputs []input) string {
 		others--
 		modules = `[
         ./configuration.nix
-        { environment.systemPackages = [ inputs.noa.packages.` + system + `.default ]; }
+        inputs.noa.nixosModules.default
+        { programs.noa.enable = true; }
       ]`
 	}
 	if others > 0 {

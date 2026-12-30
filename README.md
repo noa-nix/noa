@@ -34,7 +34,8 @@ If your configuration has no `flake.nix` yet, noa [sets that up for you](./docs/
     nixosConfigurations.<host-name> = nixpkgs.lib.nixosSystem {
       modules = [
         ./configuration.nix
-        { environment.systemPackages = [ noa.packages.x86_64-linux.default ]; }
+        noa.nixosModules.default
+        { programs.noa.enable = true; }
       ];
     };
   };

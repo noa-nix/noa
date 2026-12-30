@@ -16,12 +16,14 @@
         default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
         website = nixpkgs.legacyPackages.${system}.callPackage ./nix/website.nix { };
       });
+      nixosModules.default = import ./nix/module.nix self;
       checks = each (
         system:
         nixpkgs.lib.genAttrs [ "activation" "password" "secrets" ] (
           part:
           nixpkgs.legacyPackages.${system}.callPackage ./nix/test.nix {
             inherit part;
+            module = self.nixosModules.default;
             noa = self.packages.${system}.default;
           }
         )

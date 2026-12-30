@@ -101,7 +101,8 @@ To install it, add it to your `flake.nix`:
     nixosConfigurations.<host-name> = nixpkgs.lib.nixosSystem {
       modules = [
         ./configuration.nix
-        { environment.systemPackages = [ noa.packages.x86_64-linux.default ]; }
+        noa.nixosModules.default
+        { programs.noa.enable = true; }
       ];
     };
   };
