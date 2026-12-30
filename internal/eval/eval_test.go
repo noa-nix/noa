@@ -192,15 +192,37 @@ func run(t *testing.T, dir, name string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func TestRequests(t *testing.T) {
-	if os.Getenv("NOA_EVAL") == "" {
-		t.Skip("asks a real AI: set NOA_EVAL=1")
+// open copies the configuration to a new folder and opens it.
+func open(t *testing.T, r request) *assist.Session {
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS("testdata/config")); err != nil {
+		t.Fatal(err)
 	}
+	if r.services != "" {
+		if err := os.WriteFile(filepath.Join(root, "modules/services.nix"), []byte(r.services), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(t, root, "git", "init", "-q")
+	run(t, root, "git", "add", "-A")
+	run(t, root, "git", "-c", "user.name=Sam", "-c", "user.email=sam@example.invalid", "commit", "-qm", "start")
 	home, err := os.UserCacheDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache := filepath.Join(home, "noa-eval") // the lists of programs and settings
+	// The lists of programs and settings are kept for the next time.
+	s, err := assist.New(root, "box", t.TempDir(), filepath.Join(home, "noa-eval"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Run = sample{says: r.system}
+	return s
+}
+
+func TestRequests(t *testing.T) {
+	if os.Getenv("NOA_EVAL") == "" {
+		t.Skip("asks a real AI: set NOA_EVAL=1")
+	}
 	commands, err := command.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -208,26 +230,6 @@ func TestRequests(t *testing.T) {
 	cfg, err := config.Load(nil)
 	if err != nil {
 		t.Fatal(err)
-	}
-	open := func(t *testing.T, r request) *assist.Session {
-		root := t.TempDir()
-		if err := os.CopyFS(root, os.DirFS("testdata/config")); err != nil {
-			t.Fatal(err)
-		}
-		if r.services != "" {
-			if err := os.WriteFile(filepath.Join(root, "modules/services.nix"), []byte(r.services), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		run(t, root, "git", "init", "-q")
-		run(t, root, "git", "add", "-A")
-		run(t, root, "git", "-c", "user.name=Sam", "-c", "user.email=sam@example.invalid", "commit", "-qm", "start")
-		s, err := assist.New(root, "box", t.TempDir(), cache)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.Run = sample{says: r.system}
-		return s
 	}
 	// Otherwise all requests would make the lists at the same time
 	s := open(t, request{})

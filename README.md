@@ -87,3 +87,5 @@ nix build .#website                                 # builds the website from do
 ## License
 
 [MIT](LICENSE)
+
+`internal/assist/popular.txt` is based on the [Arch Linux package statistics](https://pkgstats.archlinux.de) and licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).

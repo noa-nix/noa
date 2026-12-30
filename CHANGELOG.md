@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- `noa search` lists programs that many people use first, understands similar words ("video player" also finds a "media player"), and is faster. The AI uses the same search.
+
 ## 0.2.0
 
 - `noa continue` goes on with the last conversation.

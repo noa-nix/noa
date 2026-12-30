@@ -502,6 +502,40 @@ func TestFindPrograms(t *testing.T) {
 	}
 }
 
+func TestProgramsThatPeopleUseComeFirst(t *testing.T) {
+	all := []pkg{
+		{Attr: "aaa-player", Description: "Video player"},
+		{Attr: "gparted", Description: "Graphical disk partitioning tool"},
+		{Attr: "haskellPackages.vlc", Description: "Media player"},
+		{Attr: "kdePackages.k3b", Description: "CD/DVD burning application"},
+		{Attr: "libvlc", Description: "Media player library"},
+		{Attr: "vlc", Description: "Cross-platform media player and streaming server"},
+		{Attr: "vlc-bin", Description: "Cross-platform media player and streaming server"},
+	}
+	for words, want := range map[string]string{
+		"video player":             "vlc aaa-player vlc-bin libvlc haskellPackages.vlc",
+		"VLC":                      "vlc vlc-bin haskellPackages.vlc libvlc",
+		"haskell vlc":              "haskellPackages.vlc",
+		"player library":           "libvlc",
+		"partition editor":         "gparted", // without "editor"
+		"a program to burn cds":    "kdePackages.k3b",
+		"a program":                "",
+		"":                         "",
+		"video player for haskell": "haskellPackages.vlc",
+	} {
+		var got []string
+		for _, p := range fitting(all, 10, words) {
+			got = append(got, p.Attr)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%q: %v", words, got)
+		}
+	}
+	if len(popular()) < 3000 || popular()["vlc"] < 10 {
+		t.Error("popular.txt was not read")
+	}
+}
+
 func TestAReportSurvivesOneFailure(t *testing.T) {
 	s := session(t)
 	s.Run = runner(func(line string) (string, error) {

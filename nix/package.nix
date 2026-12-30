@@ -8,7 +8,7 @@
 }:
 buildGoModule (final: {
   pname = "noa";
-  version = "0.2.0";
+  version = "0.2.1";
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -32,7 +32,10 @@ buildGoModule (final: {
   meta = {
     description = "Plain-language assistant for NixOS";
     homepage = "https://github.com/noa-nix/noa";
-    license = lib.licenses.mit;
+    license = [
+      lib.licenses.mit
+      lib.licenses.cc-by-sa-40 # internal/assist/popular.txt
+    ];
     mainProgram = "noa";
     platforms = lib.platforms.linux;
   };

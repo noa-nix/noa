@@ -30,6 +30,16 @@ Add `--dry-run` to see the result without applying anything.
 
 Before anything is applied, noa shows what changes and asks. You can also answer with a wish, and noa changes its proposal.
 
+## Finding Programs
+
+`noa search` looks for programs by name or by what they do, in English:
+
+```bash
+noa search video player
+```
+
+Programs that many people use come first. noa takes this from the [Arch Linux package statistics](https://pkgstats.archlinux.de), which are part of noa, so your search stays on your computer.
+
 ## Going On
 
 noa remembers the last conversation, also if you said no at the end:
