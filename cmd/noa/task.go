@@ -72,6 +72,7 @@ type plan struct {
 	*ui.Board
 	find, own, check, explain, build, save, activate *ui.Stage
 	began                                            time.Time
+	prepared                                         bool // by noa prepare
 }
 
 // update moves the inputs, and builds and applies the result. It returns the
@@ -110,6 +111,21 @@ func (a *app) update(ctx context.Context, inputs, names []string, prompt string,
 	}
 	a.follow(p.Board, p.find)
 	a.Show(p.Board)
+
+	if len(names) == 0 {
+		if r := a.ready(ctx); r != nil {
+			a.follow(nil, nil)
+			p.Do(func() {
+				p.Refresh, p.prepared = nil, true
+				p.find.End(ui.Done, "prepared "+day(r.At, time.Now())+": "+cmp.Or(r.Moved, "nothing new"))
+				p.own.End(ui.Done, cmp.Or(strings.ReplaceAll(r.Updated, "->", "→"), "nothing new"))
+			})
+			if len(r.Missed) > 0 {
+				a.Warn("These gave no answer when the update was prepared, and stay as they are: " + assist.Printable(strings.Join(r.Missed, ", ")))
+			}
+			return a.offer(ctx, p, prompt, r.Moved, r.Updated, explains)
+		}
+	}
 
 	var own []*assist.Own
 	var ownErr error
@@ -223,8 +239,13 @@ func (a *app) update(ctx context.Context, inputs, names []string, prompt string,
 	if silent != "" {
 		a.Warn(silent + "\nThey stay as they are.")
 	}
-	p.Do(func() { p.check.Start("Working out what to download and build") })
 	a.times.learn(&a.times.Find, p.find.Took())
+	return a.offer(ctx, p, prompt, moved, updated, explains)
+}
+
+// offer checks the updated copy, then builds it while the user decides.
+func (a *app) offer(ctx context.Context, p *plan, prompt, moved, updated string, explains bool) (string, error) {
+	p.Do(func() { p.check.Start("Working out what to download and build") })
 	c, err := a.session.Check(ctx)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -240,7 +261,9 @@ func (a *app) update(ctx context.Context, inputs, names []string, prompt string,
 		p.build.Expect = or(a.times.Item, 2*time.Second) * time.Duration(max(1, items(c)))
 		p.Heading, p.Rows, p.Most = "What changes", rows(c), mostRows
 	})
-	a.times.learn(&a.times.Plan, p.check.Took())
+	if !p.prepared {
+		a.times.learn(&a.times.Plan, p.check.Took())
+	}
 	facts += "The configuration was already checked and is valid.\n" + c.Describe(150)
 	if !explains {
 		p.Do(func() { p.Stages = p.Stages[:3] })
@@ -276,6 +299,9 @@ func (a *app) update(ctx context.Context, inputs, names []string, prompt string,
 
 // unchanged explains an update without new versions, which still builds things.
 func unchanged(c *assist.Checked) string {
+	if c.Same {
+		return "This update changes nothing on this computer.\n\n- Only the dates of the sources in your configuration move on.\n- You can also say no and wait for the next update."
+	}
 	const most = 3
 	text := "None of your programs gets a new version."
 	if !c.Exact { // something may have been downloaded earlier
@@ -655,7 +681,7 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 	if len(c.Hosts) > 0 {
 		a.Note("Building it also downloads directly from: " + assist.Printable(strings.Join(c.Hosts, ", ")))
 	}
-	if c.Same {
+	if c.Same && p == nil {
 		a.Warn("This changes only files of the configuration, and nothing on this computer.")
 	}
 	board := &ui.Board{Heading: "What changes", Rows: rows(c), Most: mostRows}

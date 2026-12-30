@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -126,6 +127,11 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 		return err
 	}
 
+	if fixed != nil && fixed.Name == "prepare" {
+		if place, err := repo.Look(cfg.Repo); err != nil || place.Kind != repo.Ready {
+			return cmp.Or(err, errors.New("noa has to set up something first. Run noa once in a terminal."))
+		}
+	}
 	place, err := prepare(ctx, u, cfg.Repo, dry)
 	if err != nil {
 		return err
@@ -151,6 +157,8 @@ func run(ctx context.Context, u *ui.UI, args []string) error {
 	if fixed != nil && place.Kind != repo.NoFlake {
 		words := strings.Join(rest, " ")
 		switch fixed.Name {
+		case "prepare":
+			return a.prepareUpdate(ctx, cfg.Inputs)
 		case "history":
 			return a.history(ctx, words)
 		case "rollback":

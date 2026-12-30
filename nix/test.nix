@@ -272,6 +272,18 @@ testers.runNixOSTest {
             assert "the change was taken back" in out and "nothing to push" in out, out
             assert alice("git -C remote rev-parse HEAD") == before and pushed()
 
+        with subtest("a prepared update is used as long as the configuration is the same"):
+            alice("git -C news commit -q --allow-empty -m four")
+            before = state()
+            assert "The update is ready" in alice("${noa}/bin/noa prepare 2>&1")
+            assert state() == before
+            alice("git -C news commit -q --allow-empty -m five")
+            assert "prepared today" in noa("update", "n")
+            assert "prepared today" in noa("update", "y")
+            assert state()[0] == before[0] + 1 and state()[1] != before[1]
+            out = noa("update", "n")  # five was not there yet, and the configuration is another one
+            assert "prepared today" not in out and "Nothing was changed" in out, out
+
         with subtest("the change stays active if it cannot be pushed"):
             alice("mv remote gone")
             out = noa("host.nix := warn", "y")

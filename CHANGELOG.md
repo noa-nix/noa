@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- `noa prepare` searches, downloads and builds the next update without switching to it. With a timer, `noa update` then asks almost at once. See the documentation for how to set that up.
+
 ## 0.3.3
 
 - Lists of new versions start with the programs that your configuration names, and well-known ones first.

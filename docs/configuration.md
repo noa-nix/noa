@@ -37,6 +37,38 @@ Without any AI service, `update`, `history` and `rollback` still work.
 
 Put instructions that apply to every request, such as "answer in German", into `~/.config/noa/instructions.md`.
 
+## Updates in the Background
+
+`noa update` spends most of its time on searching, checking and downloading. `noa prepare` does that ahead of time, so that `noa update` can ask you almost at once. It changes neither your configuration nor the running system, uses no AI and never asks for a password.
+
+To run it every day, add a timer to your NixOS configuration:
+
+```nix
+systemd.user.services.noa-prepare = {
+  description = "Prepare the next update";
+  # Not on battery
+  unitConfig.ConditionACPower = true;
+  # noa needs the programs of the system, such as nix and git
+  environment.PATH = lib.mkForce "/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
+  serviceConfig = {
+    Type = "oneshot";
+    ExecStart = "/run/current-system/sw/bin/noa prepare";
+  };
+};
+systemd.user.timers.noa-prepare = {
+  wantedBy = [ "timers.target" ];
+  timerConfig = {
+    OnCalendar = "12:00";
+    Persistent = true; # catch up if the computer was off
+  };
+};
+```
+
+`noa update` uses the result for 24 hours, as long as your configuration stays the same. Otherwise it searches again.
+
+!!! note
+    Private sources that need an SSH key from a password manager give no answer here, because nobody is there to unlock it. They stay as they are, and noa tells you. To update one of them, name it: `noa update <source>`.
+
 ## AI Services
 
 | Kind | Needs | Costs |

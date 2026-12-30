@@ -23,6 +23,7 @@ For common tasks there are commands:
 | `noa fix <problem...>` | Finds and repairs a problem |
 | `noa continue [message...]` | Goes on with the last conversation |
 | `noa search <words...>` | Searches for programs, without AI |
+| `noa prepare` | Gets the next update ready without switching to it, for a timer |
 | `noa history [number]` | Lists earlier systems, or everything that changed since one |
 | `noa rollback [number]` | Goes back to the previous system, or to a certain one |
 

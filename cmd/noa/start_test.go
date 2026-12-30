@@ -48,6 +48,9 @@ func TestAnUpdateWithoutNewVersions(t *testing.T) {
 	if got := unchanged(&assist.Checked{Exact: true}); !strings.Contains(got, "None of your programs") || !strings.Contains(got, "manual") {
 		t.Error(got)
 	}
+	if got := unchanged(&assist.Checked{Exact: true, Same: true}); !strings.Contains(got, "changes nothing") {
+		t.Error(got)
+	}
 	if got := unchanged(&assist.Checked{Again: []string{"a", "b", "c", "d"}}); !strings.Contains(got, "a, b, c and 1 more") || strings.Contains(got, "None of") {
 		t.Error(got)
 	}
