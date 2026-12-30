@@ -45,6 +45,8 @@ Put instructions that apply to every request, such as "answer in German", into `
 | `codex` | Codex, installed with Nix and signed in with ChatGPT | Your ChatGPT subscription |
 | `chat` | The address of a service with an OpenAI-compatible interface, and usually a key | Depends on the service; free for a model on your own computer |
 
+A model on your own computer has to support tools, for example `gpt-oss:20b` with Ollama and the address `http://127.0.0.1:11434/v1`. It needs a fast graphics card: with only the processor of a laptop, a request takes from one to more than ten minutes.
+
 noa uses the login of another program only if you allow it. Codex is therefore used only once you list it.
 
 !!! warning

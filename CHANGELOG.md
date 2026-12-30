@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- noa also removes its private copy of your configuration if you close the terminal while it works.
+
 ## 0.3.0
 
 - noa asks as soon as the AI has its answer, instead of only after the check, which can take most of a minute. If you say yes early, noa applies the change once the check has passed. It asks again if the check finds anything that you have not seen.
