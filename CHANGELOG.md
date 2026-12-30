@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- noa is available from a binary cache, so that it no longer has to be built. See [Binary Cache](https://noa-nix.github.io/installation/#binary-cache).
+
 ## 0.2.1
 
 - `noa search` lists programs that many people use first, understands similar words ("video player" also finds a "media player"), and is faster. The AI uses the same search.

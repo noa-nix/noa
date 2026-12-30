@@ -1,4 +1,5 @@
-# A tag such as v0.1.0 becomes a release once all checks pass. Then the branch
+# A tag such as v0.1.0 becomes a release once all checks pass and
+# the finished noa is in the binary cache. Then the branch
 # "release", which users follow, moves to it.
 name: release
 on:
@@ -10,8 +11,13 @@ concurrency: release
 jobs:
   check:
     uses: ./.github/workflows/check.yml
-  release:
+  cache:
     needs: check
+    uses: ./.github/workflows/cache.yml
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+  release:
+    needs: cache
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

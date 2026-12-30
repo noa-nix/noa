@@ -29,7 +29,13 @@ Add these lines before the last `}`. If there already is a list `environment.sys
 ```nix
   nixpkgs.config.allowUnfree = true; # Claude Code is not free software
   environment.systemPackages = with pkgs; [ git claude-code ];
+
+  # Download the finished noa instead of building it
+  nix.settings.substituters = [ "https://noa-nix.cachix.org" ];
+  nix.settings.trusted-public-keys = [ "noa-nix.cachix.org-1:D82s1jbIwLAUV9c/RtssoPwbH+7PdAi9MgIgVPKkfuQ=" ];
 ```
+
+The last two lines are optional, see [Binary Cache](#binary-cache).
 
 Activate this, then start Claude Code once and sign in:
 
@@ -53,7 +59,7 @@ noa sees that your configuration has no flake yet and offers to change that. If 
 3. It checks the result. If something in your configuration does not fit a flake, such as `<home-manager/nixos>`, the AI adapts it.
 4. It shows you what changes and asks again before it activates anything.
 
-noa itself is built on your computer the first time, which takes a few minutes.
+Without the [binary cache](#binary-cache), noa itself is built on your computer the first time, which takes a few minutes.
 
 Because `/etc/nixos` belongs to root, `sudo` asks for your password when noa saves. If you say no at the end, noa removes the Git repository again.
 
@@ -109,6 +115,21 @@ sudo nixos-rebuild switch --flake /etc/nixos#<host-name>
 ```
 
 For requests in plain language noa needs an AI service, by default an installed and signed-in Claude Code.
+
+## Binary Cache
+
+Every version of noa is also available ready-made for `x86_64-linux` and `aarch64-linux`, so that your computer does not have to build it. Add this to your configuration and rebuild once before you install noa:
+
+```nix
+nix.settings.substituters = [ "https://noa-nix.cachix.org" ];
+nix.settings.trusted-public-keys = [ "noa-nix.cachix.org-1:D82s1jbIwLAUV9c/RtssoPwbH+7PdAi9MgIgVPKkfuQ=" ];
+```
+
+!!! warning
+    With this key, your system accepts any program from this cache, not only noa. Leave it out if you do not want to trust the project that far. Everything works without it as well.
+
+!!! note
+    The cache does not fit if you set `inputs.noa.inputs.nixpkgs.follows`, because noa is then built with your version of Nixpkgs.
 
 ## Versions
 

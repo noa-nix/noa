@@ -8,13 +8,14 @@ permissions:
   contents: read
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ contains(matrix.target, 'aarch64') && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         target:
           - packages.x86_64-linux.default
+          - packages.aarch64-linux.default
           - packages.x86_64-linux.website
           - checks.x86_64-linux.activation
           - checks.x86_64-linux.password
@@ -25,7 +26,7 @@ jobs:
           persist-credentials: false
       # The tests need KVM and sandboxes without root
       - run: |
-          sudo chmod 666 /dev/kvm
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
           sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:

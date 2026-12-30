@@ -1,0 +1,42 @@
+# Puts the finished noa into https://noa-nix.cachix.org, so that nobody has to
+# build it. By hand, it does that for the current release.
+name: cache
+on:
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      CACHIX_AUTH_TOKEN:
+        required: true
+permissions:
+  contents: read
+jobs:
+  cache:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: x86_64-linux, runner: ubuntu-latest }
+          - { system: aarch64-linux, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'release' || github.sha }}
+          persist-credentials: false
+      # The tests need sandboxes without root
+      - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix build -L --out-link noa ".#packages.$SYSTEM.default"
+      - name: Upload
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          path=$(readlink -f noa)
+          cachix() { nix run --inputs-from . nixpkgs#cachix -- "$@"; }
+          cachix push noa-nix "$path"
+          cachix pin noa-nix "noa-$SYSTEM" "$path" --keep-revisions 5
+      - name: Look whether users will find it
+        run: nix path-info --store https://noa-nix.cachix.org "$(readlink -f noa)"
