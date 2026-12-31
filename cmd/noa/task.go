@@ -602,7 +602,7 @@ func (a *app) converse(ctx context.Context, message string, fixed bool) error {
 			if a.plain == nil {
 				return errors.New(withoutAI)
 			}
-			a.Note("No AI service is available, so noa does it by itself, and only for exact names.")
+			a.Note("No AI service is available, so noa does it by itself, and only with exact names.")
 			change, err := a.plain(ctx)
 			if a.plain = nil; err != nil || !change {
 				return err

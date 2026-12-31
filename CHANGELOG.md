@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- `noa remove` also works without an AI service, for exact names in a simple list or a line like `programs.vlc.enable = true;`. Otherwise it says where your configuration mentions the program.
+- The timer for the next update no longer skips a run on battery. It waits until you plug the computer in, also if you log out in the meantime.
+
 ## 0.6.1
 
 - If your configuration changes while noa works on it, noa makes the plan again and asks once more, instead of giving up.

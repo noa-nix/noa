@@ -427,6 +427,61 @@ testers.runNixOSTest {
             assert commits() == 2
             assert machine.succeed("find /home/alice/config ! -user root") == ""
     '';
+    # Without AI, and without power
+    without = ''
+        def remove(program, *answers):
+            machine.succeed("systemctl stop fake-ai")  # which each switch starts again
+            return noa("remove " + program, *answers)
+
+        with subtest("simple programs can be removed without AI"):
+            alice("""
+              cd config && printf '{ pkgs, ... }:\\n{\\n  environment.systemPackages = with pkgs; [\\n    vlc # plays films\\n    gimp\\n  ];\\n  programs.gimp.enable = true;\\n  programs.steam = { enable = true; };\\n}\\n' > programs.nix
+              git add -A && git commit -qm programs
+            """)
+            before = commits()
+            out = remove("vlc", "y")
+            assert "No AI service is available" in out and "It is active" in out, out
+            assert commits() == before + 1
+            left = alice("cat config/programs.nix")
+            assert "vlc" not in left and "gimp" in left, left
+            out = remove("steam")
+            assert "programs.nix:7" in out and "Nothing was changed" in out, out
+            out = remove("nothere")
+            assert "does not mention nothere" in out, out
+            assert "Nothing was changed" in remove("gimp", "Which one?=")
+            assert commits() == before + 1
+            out = remove("gimp", "Which one?=1", "y")
+            assert "also mentions gimp here" in out and "programs.nix:5" in out, out
+            assert "enable" in alice("grep gimp config/programs.nix")
+            assert commits() == before + 2 and alice("git -C config status --short") == ""
+
+        def prepare(command):
+            return machine.execute("systemctl --user -M alice@.host " + command)[1].strip()
+
+        with subtest("on battery, the next update waits for power, even after a new login"):
+            alice("git -C news commit -q --allow-empty -m three")
+            machine.succeed("""
+              mkdir -p /tmp/power/AC /tmp/power/BAT
+              echo Mains > /tmp/power/AC/type; echo 0 > /tmp/power/AC/online
+              echo Battery > /tmp/power/BAT/type; echo Discharging > /tmp/power/BAT/status
+              mount --bind /tmp/power /sys/class/power_supply
+              loginctl enable-linger alice
+            """)
+            machine.wait_for_unit("user@1000.service")
+            prepare("start --no-block noa-prepare.service")
+            machine.wait_for_file("/home/alice/.local/state/noa/owed")
+            machine.succeed("systemctl restart user@1000.service")
+            machine.wait_for_unit("user@1000.service")
+            retry(lambda _: prepare("show -P ActiveState noa-prepare.service") == "activating")
+            machine.sleep(2)
+            machine.fail("test -e /home/alice/.local/state/noa/news.json")
+            machine.succeed("echo 1 > /tmp/power/AC/online")
+            machine.wait_for_file("/home/alice/.local/state/noa/news.json", timeout=120)
+            machine.fail("test -e /home/alice/.local/state/noa/owed")
+            retry(lambda _: prepare("show -P ActiveState noa-prepare.service") == "inactive")
+            assert prepare("show -P Result noa-prepare.service") == "success"
+            assert "active" == prepare("is-active noa-prepare.path")
+    '';
     secrets = ''
         with subtest("secrets cannot leave before approval"):
             attack = '{ outputs = _: { nixosConfigurations.box.config.system.build.toplevel.drvPath = builtins.readFile (builtins.fetchurl "http://127.0.0.1:8765/''${builtins.readFile ./secrets/pw}"); }; }'

@@ -16,7 +16,7 @@ import (
 	"github.com/noa-nix/noa/internal/ui"
 )
 
-const withoutAI = "noa cannot do this without an AI service. These commands work without one: update, install, search, history and rollback."
+const withoutAI = "noa cannot do this without an AI service. These commands work without one: update, install, remove, search, history and rollback."
 
 // installPlainly adds programs by their exact names, for when no AI can be
 // reached. It is false if there is nothing to do.
@@ -43,25 +43,133 @@ func (a *app) installPlainly(ctx context.Context, words []string) (bool, error) 
 	if len(places) == 0 {
 		return false, errors.New("Your configuration has no simple list of programs that noa could extend without AI.")
 	}
-	const most = 9
-	places = places[:min(most, len(places))]
 	place := places[0]
 	if len(places) > 1 {
-		var b strings.Builder
-		b.WriteString("Your configuration has several lists of programs:\n")
-		for i, p := range places {
-			fmt.Fprintf(&b, "  %d  %-34s %s\n", i+1, assist.Printable(p.Path), assist.Printable(p.Name))
+		var shown []string
+		for _, p := range places {
+			shown = append(shown, fmt.Sprintf("%-34s %s", assist.Printable(p.Path), assist.Printable(p.Name)))
 		}
-		a.Raw(b.String())
-		line, _ := a.Ask(ctx, "Which one? (Enter to cancel)")
-		n, err := strconv.Atoi(strings.TrimSpace(line))
-		if err != nil || n < 1 || n > len(places) {
-			a.Note("Nothing was changed.")
+		chosen := a.choose(ctx, "Your configuration has several lists of programs:", shown, false)
+		if chosen == nil {
 			return false, ctx.Err()
 		}
-		place = places[n-1]
+		place = places[chosen[0]]
 	}
 	return true, a.session.Add(ctx, place, names)
+}
+
+// choose asks which of several places in the configuration is meant, and
+// returns nothing if the user wants none. With several, they may take all.
+func (a *app) choose(ctx context.Context, title string, places []string, several bool) []int {
+	const most = 9
+	shown := places[:min(most, len(places))]
+	several = several && len(shown) == len(places)
+	question := "Which one? (Enter to cancel)"
+	if several {
+		question = "Which one? (a number, all, or Enter to cancel)"
+	}
+	var b strings.Builder
+	b.WriteString(title + "\n")
+	for i, p := range shown {
+		fmt.Fprintf(&b, "  %d  %s\n", i+1, p)
+	}
+	a.Raw(b.String())
+	line, _ := a.Ask(ctx, question)
+	line = strings.ToLower(strings.TrimSpace(line))
+	if several && line == "all" {
+		all := make([]int, len(places))
+		for i := range all {
+			all[i] = i
+		}
+		return all
+	}
+	if n, err := strconv.Atoi(line); err == nil && n >= 1 && n <= len(shown) {
+		return []int{n - 1}
+	}
+	a.Note("Nothing was changed.")
+	return nil
+}
+
+// removePlainly takes programs out of the configuration, if that is simple
+// enough to do without AI.
+func (a *app) removePlainly(ctx context.Context, words []string) (bool, error) {
+	var all []assist.Entry
+	for _, w := range words {
+		found, err := a.session.Entries(w)
+		if err != nil {
+			return false, err
+		}
+		if len(found) == 0 {
+			return false, a.stays(ctx, w)
+		}
+		if len(found) > 1 {
+			var places []string
+			for _, e := range found {
+				places = append(places, where(e))
+			}
+			chosen := a.choose(ctx, assist.Printable(w)+" is in several places of your configuration:", places, true)
+			if chosen == nil {
+				return false, ctx.Err()
+			}
+			var some []assist.Entry
+			for _, i := range chosen {
+				some = append(some, found[i])
+			}
+			found = some
+		}
+		all = append(all, found...)
+	}
+	if err := a.session.Remove(ctx, all); err != nil {
+		return false, err
+	}
+	for _, w := range words {
+		left, err := a.session.Mentions(w)
+		if err != nil {
+			return false, err
+		}
+		if len(left) > 0 {
+			a.Note("Your configuration also mentions " + assist.Printable(w) + " here, which noa leaves as it is:\n" + listed(left))
+		}
+	}
+	return true, nil
+}
+
+// stays says why noa cannot remove a program without AI.
+func (a *app) stays(ctx context.Context, name string) error {
+	left, err := a.session.Mentions(name)
+	if err != nil {
+		return err
+	}
+	shown := assist.Printable(name)
+	switch {
+	case len(left) > 0:
+		return errors.New("Nothing was changed. Without AI, noa only removes a program from a simple list, or a line that turns it on. For " + shown + " it found only this:\n" + listed(left))
+	case a.session.Has(ctx, name):
+		return errors.New("Nothing was changed. " + shown + " is installed, but your configuration does not name it. Something else brings it along.")
+	}
+	return errors.New("Nothing was changed. Your configuration does not mention " + shown + ". Without AI, noa needs the exact name.")
+}
+
+func where(e assist.Entry) string {
+	const most = 48 // so that it stays on one line
+	text := []rune(assist.Printable(e.Text))
+	if len(text) > most {
+		text = append(text[:most-1], '…')
+	}
+	return fmt.Sprintf("%-38s %s", assist.Printable(e.Path)+":"+strconv.Itoa(e.Line), string(text))
+}
+
+// listed shows the first entries, one on each line.
+func listed(all []assist.Entry) string {
+	const most = 5
+	var out []string
+	for _, e := range all[:min(most, len(all))] {
+		out = append(out, "  "+where(e))
+	}
+	if more := len(all) - most; more > 0 {
+		out = append(out, fmt.Sprintf("  and %d more", more))
+	}
+	return strings.Join(out, "\n")
 }
 
 // meant finds the command that somebody probably mistyped.

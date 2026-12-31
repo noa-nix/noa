@@ -191,6 +191,16 @@ func (s *Session) versions(ctx context.Context) map[string]bool {
 	return have
 }
 
+// Has reports whether the user can start a program with this name.
+func (s *Session) Has(ctx context.Context, name string) bool {
+	for v := range s.versions(ctx) {
+		if n, _, _ := strings.Cut(v, " "); strings.EqualFold(n, name) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p pkg) program(have map[string]bool) Program {
 	return Program{Name: p.Attr, Version: p.Version, Description: p.Description, Installed: have[p.Attr+" "+p.Version]}
 }

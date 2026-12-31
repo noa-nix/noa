@@ -35,7 +35,7 @@ With the NixOS module, `programs.noa.settings` writes the file for all users.
 | `use-gh-login` | Lets the search for updates use the GitHub login of the `gh` program, because GitHub allows only 60 requests per hour without one. Off by default, and only you can turn it on for yourself, not `/etc/noa` |
 | `push` | Runs `git push` when a change is saved and the new system is active. This also pushes your own earlier commits on that branch. If it does not work, the change stays active and noa tells you. Off by default, and only you can turn it on for yourself, not `/etc/noa` |
 
-Without any AI service, `update`, `history` and `rollback` still work.
+Without any AI service, `update`, `search`, `history` and `rollback` still work, and `install` and `remove` do for exact names. `remove` then only touches simple lists of programs and lines like `programs.vlc.enable = true;`.
 
 Put instructions that apply to every request, such as "answer in German", into `~/.config/noa/instructions.md`.
 
@@ -56,7 +56,7 @@ programs.noa = {
 |--------|---------|-------------|
 | `programs.noa.prepare.enable` | `false` | Turns on the timer. systemd starts `noa prepare` for each user who is logged in |
 | `programs.noa.prepare.dates` | `"12:00"` | When it runs, as in `man systemd.time`. If the computer is off then, it runs after your next login |
-| `programs.noa.prepare.onBattery` | `false` | Runs it on battery, too. Otherwise that run is skipped |
+| `programs.noa.prepare.onBattery` | `false` | Runs it on battery, too. Otherwise it waits until you plug the computer in |
 | `programs.noa.prepare.idleBuilds` | `true` | Everything that Nix builds only gets the processor time that no other program wants. This also holds for builds that you start yourself |
 
 The timer uses no AI, so it costs nothing of your subscription. It first waits until the computer has little to do. If that does not happen within four hours, it leaves out that run.

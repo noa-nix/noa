@@ -19,7 +19,7 @@
       nixosModules.default = import ./nix/module.nix self;
       checks = each (
         system:
-        nixpkgs.lib.genAttrs [ "activation" "password" "secrets" ] (
+        nixpkgs.lib.genAttrs [ "activation" "password" "secrets" "without" ] (
           part:
           nixpkgs.legacyPackages.${system}.callPackage ./nix/test.nix {
             inherit part;

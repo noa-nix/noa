@@ -1,6 +1,6 @@
 """Uses noa like a person at a terminal: drive.py <noa> <request> <answer>...
 
-A single letter answers noa, a capital one only once the check is done, and d
+An answer with = is typed at the question that has the text before it. A single letter answers noa, a capital one only once the check is done, and d
 looks at the details. S agrees to the setup, M commits
 something else before it says yes, and anything longer is a password for sudo."""
 import os
@@ -9,10 +9,15 @@ import sys
 
 import pexpect
 
-child = pexpect.spawn(sys.argv[1], sys.argv[2].split(" ", 1) if sys.argv[2].startswith("continue ") else [sys.argv[2]], timeout=40, encoding="utf-8", dimensions=(40, 200),
+child = pexpect.spawn(sys.argv[1], sys.argv[2].split(" ", 1) if sys.argv[2].startswith(("continue ", "remove ")) else [sys.argv[2]], timeout=40, encoding="utf-8", dimensions=(40, 200),
                       env=os.environ | {"NOA_DEBUG": "1"})
 child.logfile_read = sys.stdout
 for answer in sys.argv[3:]:
+    if "=" in answer:
+        question, _, line = answer.partition("=")
+        child.expect_exact(question)
+        child.sendline(line)
+        continue
     if len(answer) > 1:
         child.expect("password for alice: ")
         child.sendline(answer)

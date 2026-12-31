@@ -38,7 +38,7 @@ in
       onBattery = lib.mkOption {
         type = lib.types.bool;
         default = false;
-        description = "Whether to do that on battery, too.";
+        description = "Whether to do that on battery, too. Otherwise it waits until the computer is plugged in.";
       };
       idleBuilds = lib.mkOption {
         type = lib.types.bool;
@@ -96,11 +96,9 @@ in
     };
     systemd.user.services.noa-prepare = lib.mkIf cfg.prepare.enable {
       description = "Get the next NixOS update ready";
-      unitConfig = {
-        ConditionUser = "!@system"; # not for the login screen
-        ConditionACPower = lib.mkIf (!cfg.prepare.onBattery) true;
-      };
+      unitConfig.ConditionUser = "!@system"; # not for the login screen
       environment.PATH = path;
+      environment.NOA_PREPARE_NEEDS_POWER = lib.mkIf (!cfg.prepare.onBattery) "1";
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${lib.getExe cfg.package} prepare";
@@ -118,6 +116,14 @@ in
         OnCalendar = cfg.prepare.dates;
         Persistent = true; # catch up if the computer was off
       };
+    };
+    # The service waits while the computer is on battery. This starts it again
+    # if the user logged out meanwhile
+    systemd.user.paths.noa-prepare = lib.mkIf (cfg.prepare.enable && !cfg.prepare.onBattery) {
+      description = "Catch up on getting the next NixOS update ready";
+      wantedBy = [ "paths.target" ];
+      unitConfig.ConditionUser = "!@system";
+      pathConfig.PathExists = "%S/noa/owed";
     };
   };
 }

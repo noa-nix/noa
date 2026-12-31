@@ -154,6 +154,12 @@ func run(ctx context.Context, u *ui.UI, args []string) (err error) {
 		if place, err := repo.Look(cfg.Repo); err != nil || place.Kind != repo.Ready {
 			return cmp.Or(err, errors.New("noa has to set up something first. Run noa once in a terminal."))
 		}
+		if os.Getenv(needsPower) != "" {
+			// Before noa makes its copy, which would be out of date afterwards
+			if err := untilPowered(ctx, u, powerDir); err != nil {
+				return err
+			}
+		}
 	}
 	place, err := prepare(ctx, u, cfg.Repo, dry)
 	if err != nil {
@@ -233,8 +239,11 @@ func run(ctx context.Context, u *ui.UI, args []string) (err error) {
 	}
 	if slices.Contains(cmd.Steps, "look-up") {
 		prompt += "\n\n" + a.lookUp(ctx, rest)
-		if cmd.Name == "install" {
+		switch cmd.Name {
+		case "install":
 			a.plain = func(ctx context.Context) (bool, error) { return a.installPlainly(ctx, rest) }
+		case "remove":
+			a.plain = func(ctx context.Context) (bool, error) { return a.removePlainly(ctx, rest) }
 		}
 	}
 	return a.converse(ctx, prompt, updates)
