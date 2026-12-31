@@ -57,6 +57,7 @@ type Checked struct {
 	Exact   bool     // both lists come from the finished system, not only from what it still needs
 	Files   []repo.Change
 	Hosts   []string // contacted by the build itself, outside the binary caches
+	Notes   []Note   // about some of the updates
 	ByNOA   bool     // no AI was involved, so it can be built before the approval
 	sum     [32]byte
 }

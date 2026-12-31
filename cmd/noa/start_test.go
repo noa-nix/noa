@@ -63,6 +63,7 @@ func TestDetails(t *testing.T) {
 	c := &assist.Checked{
 		Updates: []nix.Change{{Name: "firefox", From: "1", To: "2", Direct: true, Chosen: true}, {Name: "zlib", From: "3", To: "4"}},
 		Files:   []repo.Change{{Path: "flake.lock", Before: lock("0"), After: lock("86400")}, {Path: "a.nix", Before: []byte("old\n"), After: []byte("new\x1b[2J\n")}},
+		Notes:   []assist.Note{{Names: []string{"firefox", "a", "b", "c"}, To: "2", Page: "https://example.org/2"}},
 		Plan:    nix.Plan{Build: []string{"/nix/store/00000000000000000000000000000000-etc.drv"}, Fetch: []string{"/nix/store/00000000000000000000000000000000-firefox-2"}},
 	}
 	var out []string
@@ -70,7 +71,7 @@ func TestDetails(t *testing.T) {
 		out = append(out, l.Text)
 	}
 	text := strings.Join(out, "\n")
-	for _, want := range []string{"new version (1)\n    firefox", "1 → 2", "3 → 4", "a.nix", "-old", "+new", "nixpkgs +1 day", "Downloads (1", "    firefox-2", "Built on this computer (1)", "    etc"} {
+	for _, want := range []string{"new version (1)\n    firefox", "1 → 2", "3 → 4", "a.nix", "-old", "+new", "nixpkgs +1 day", "firefox, a, b and 1 more 2", "https://example.org/2", "Downloads (1", "    firefox-2", "Built on this computer (1)", "    etc"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in\n%s", want, text)
 		}

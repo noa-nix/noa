@@ -83,6 +83,8 @@ func (a *app) announce(ctx context.Context, system string) error {
 	if err != nil {
 		return err
 	}
+	// So that noa update has them at once. Without them, it tries again
+	_, _ = a.session.Notes(ctx, updates)
 	return publish(&news{ID: system, Title: "An update for " + a.host + " is ready", Text: summary(updates)})
 }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- `noa update` tells you what is new in your programs, from the release notes of the projects, and points out security fixes. The details link to the release notes, and without an AI service you get the links instead.
+
 ## 0.7.0
 
 - `noa remove` also works without an AI service, for exact names in a simple list or a line like `programs.vlc.enable = true;`. Otherwise it says where your configuration mentions the program.

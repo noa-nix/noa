@@ -291,7 +291,7 @@ func (a *app) offer(ctx context.Context, p *plan, prompt, moved, updated string,
 		r = &remark{message: facts, missing: true, silent: true, done: make(chan struct{}), stop: func() {}}
 		close(r.done)
 	} else {
-		r = a.comment(ctx, p, facts)
+		r = a.comment(ctx, p, c, facts)
 	}
 	next, broken, err := a.review(ctx, c, p, r)
 	if broken != nil {
@@ -452,17 +452,25 @@ func (r *remark) end() {
 	}
 }
 
-// comment has the AI explain the update in the background.
-func (a *app) comment(ctx context.Context, p *plan, message string) *remark {
+// comment reads the release notes and has the AI explain the update, both in
+// the background.
+func (a *app) comment(ctx context.Context, p *plan, c *assist.Checked, message string) *remark {
 	ctx, stop := context.WithCancel(ctx)
 	r := &remark{message: message, done: make(chan struct{}), stop: stop}
 	p.Do(func() { p.explain.Start("Reading what is new") })
 	a.follow(p.Board, p.explain)
+	updates := slices.Clone(c.Updates) // the build replaces them
 	readOnly := a.talk.ReadOnly
 	a.talk.ReadOnly, a.talk.Chain.FreeOnly = true, true
 	go func() {
 		defer close(r.done)
-		answer, _, err := a.talk.Say(ctx, message)
+		notes, err := a.session.Notes(ctx, updates)
+		if err != nil && os.Getenv("NOA_DEBUG") != "" {
+			fmt.Fprintln(os.Stderr, "\n[debug] "+assist.Printable(err.Error()))
+		}
+		p.Do(func() { c.Notes = notes })
+		r.message += a.session.ForAI(notes)
+		answer, _, err := a.talk.Say(ctx, r.message)
 		a.talk.ReadOnly, a.talk.Chain.FreeOnly = readOnly, false
 		r.missing = err != nil
 		p.Do(func() {
@@ -474,10 +482,23 @@ func (a *app) comment(ctx context.Context, p *plan, message string) *remark {
 				p.explain.End(ui.Waiting, "skipped")
 			default:
 				p.explain.End(ui.Waiting, "no AI service is available, so here are just the facts")
+				p.Note = pages(notes)
 			}
 		})
 	}()
 	return r
+}
+
+// pages lists where to read about an update.
+func pages(notes []assist.Note) string {
+	if len(notes) == 0 {
+		return ""
+	}
+	text := "What is new, in the words of the projects:\n"
+	for _, n := range notes {
+		text += "\n- " + n.Title() + ": " + assist.Printable(n.Page)
+	}
+	return text
 }
 
 // think asks the AI and shows what it is doing meanwhile.
@@ -1235,6 +1256,11 @@ func detailed(c *assist.Checked) []ui.Line {
 		}
 		part("Programs that get a new version", ui.Line{Text: text})
 	}
+	var read []ui.Line
+	for _, n := range c.Notes {
+		read = append(read, ui.Line{Text: "    " + n.Title()}, ui.Line{Kind: ui.Minor, Text: "      " + assist.Printable(n.Page)})
+	}
+	part("Release notes", read...)
 	for _, f := range c.Files {
 		if filepath.Base(f.Path) == "flake.lock" {
 			moved, _, _ := nix.CompareLocks(f.Before, f.After) // the diff would be unreadable

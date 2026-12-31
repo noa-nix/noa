@@ -8,7 +8,7 @@
 }:
 buildGoModule (final: {
   pname = "noa";
-  version = "0.7.0";
+  version = "0.8.0";
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -18,7 +18,7 @@ buildGoModule (final: {
       ../internal
     ];
   };
-  vendorHash = "sha256-0iWRkuMowWpXvZdc386wbUNwa87vzYjwlKYBuOCH4xc=";
+  vendorHash = "sha256-YeCp/4296G59YRF5xvR4zqNCjmbdVcodqsLHXPmteUM=";
   env.CGO_ENABLED = 0;
   ldflags = [ "-X main.version=${final.version}" ];
   nativeBuildInputs = [ makeWrapper ];

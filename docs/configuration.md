@@ -41,7 +41,7 @@ Put instructions that apply to every request, such as "answer in German", into `
 
 ## Updates in the Background
 
-`noa update` spends most of its time on searching, checking and downloading. `noa prepare` does that ahead of time, so that `noa update` can ask you almost at once. It changes neither your configuration nor the running system, uses no AI and never asks for a password.
+`noa update` spends most of its time on searching, checking and downloading. `noa prepare` does that ahead of time, so that `noa update` can ask you almost at once. It also reads the [release notes](./how-it-works.md#from-request-to-system). It changes neither your configuration nor the running system, uses no AI and never asks for a password.
 
 Nothing runs it unless you want that. To run it every day, turn on the timer in your NixOS configuration. This needs the [module of the noa flake](./installation.md#add-noa-to-your-flake):
 

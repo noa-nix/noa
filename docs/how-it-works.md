@@ -11,6 +11,8 @@ An AI makes mistakes. noa is therefore built so that a mistake costs you a "no" 
 3. You see what changes and decide. Updates that involve no AI are already being built meanwhile.
 4. noa commits its own changes locally and activates the system. If activating fails, it takes both back.
 
+For an update, noa reads the release notes of up to 14 programs that get a new version, on the websites of their projects. Nixpkgs names most of the addresses. These websites see your IP address, as with any visit, but nothing about your configuration. noa gives the notes to the AI only as information.
+
 noa only pushes if you [turn that on](./configuration.md#settings), and the AI cannot do it. noa neither shows encrypted files (Git filters such as git-crypt) to an AI nor changes them.
 
 ## Root Rights
