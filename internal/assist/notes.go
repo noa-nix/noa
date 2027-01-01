@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/nix"
 	"github.com/noa-nix/noa/internal/notes"
 )
@@ -32,7 +32,7 @@ func (n Note) Title() string {
 	const most = 3
 	names := strings.Join(n.Names[:min(most, len(n.Names))], ", ")
 	if more := len(n.Names) - most; more > 0 {
-		names += fmt.Sprintf(" and %d more", more)
+		names += lang.F(" and %d more", more)
 	}
 	return Printable(names + " " + n.To)
 }
@@ -108,7 +108,7 @@ func (s *Session) Notes(ctx context.Context, updates []nix.Change) ([]Note, erro
 		}
 	}
 	all = all[:min(len(all), mostPages)]
-	s.Notify("Reading what is new")
+	s.Notify(lang.T("Reading what is new"))
 	var wg sync.WaitGroup
 	for i := range all {
 		n := &all[i]

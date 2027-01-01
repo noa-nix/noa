@@ -15,6 +15,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/nix"
 	"github.com/noa-nix/noa/internal/repo"
 )
@@ -107,7 +108,7 @@ func (s *Session) Check(ctx context.Context) (*Checked, error) {
 	if s.checked != nil && s.checked.sum == sum {
 		return s.checked, nil
 	}
-	s.Notify("Checking the configuration")
+	s.Notify(lang.T("Checking the configuration"))
 	drv, err := s.system(ctx, files)
 	if err != nil {
 		return nil, err
@@ -141,7 +142,17 @@ func (s *Session) Check(ctx context.Context) (*Checked, error) {
 		}
 		c.Again = nix.Again(strings.Fields(running), next)
 		direct := s.installed(ctx)
-		c.Updates = s.ranked(nix.Compare(strings.Fields(running), next, direct, true), direct)
+		updates := nix.Compare(strings.Fields(running), next, direct, true)
+		if s.checked != nil {
+			// What the last plan had to fetch or build may be there by now,
+			// such as after a failed build
+			for _, u := range s.checked.Updates {
+				if !slices.ContainsFunc(updates, func(n nix.Change) bool { return n.Name == u.Name }) {
+					updates = append(updates, u)
+				}
+			}
+		}
+		c.Updates = s.ranked(updates, direct)
 	}
 	s.checked = c
 	return c, nil
@@ -253,7 +264,7 @@ func (s *Session) logged(ctx context.Context, t *nix.Tracker, args ...string) (s
 // UpdateInputs updates flake.lock in the copy and describes what moved.
 // Sources in stale did not answer, so there may be more.
 func (s *Session) UpdateInputs(ctx context.Context, inputs []string) (moved string, stale nix.Stale, err error) {
-	s.Notify("Looking for updates")
+	s.Notify(lang.T("Looking for updates"))
 	lock := filepath.Join(s.Copy.Dir, s.Repo.Lock())
 	before, err := os.ReadFile(lock)
 	if err != nil {
@@ -264,7 +275,7 @@ func (s *Session) UpdateInputs(ctx context.Context, inputs []string) (moved stri
 	}
 	for {
 		t := nix.NewTracker()
-		t.OnSource = func(name string) { s.Notify("Looking at " + name) }
+		t.OnSource = func(name string) { s.Notify(lang.F("Looking at %s", name)) }
 		args := append([]string{"flake", "update", "--warn-dirty", "--flake", s.Repo.Flake(s.Copy.Dir)}, inputs...)
 		if _, err := s.logged(ctx, t, args...); err != nil {
 			return "", stale, err
@@ -318,7 +329,7 @@ func without(lock []byte, inputs []string, address string) (name string, rest []
 		rest = append(rest, x.Name)
 	}
 	if name == "" {
-		return "", nil, fmt.Errorf("Nix cannot save the update, because a source is a folder with changes that are not committed: %s", address)
+		return "", nil, errors.New(lang.F("Nix cannot save the update, because a source is a folder with changes that are not committed: %s", address))
 	}
 	return name, rest, nil
 }
@@ -363,7 +374,7 @@ func Activate(ctx context.Context, interactive func(ctx context.Context, name st
 	}
 	if next, linkErr := filepath.EvalSymlinks(profile); linkErr != nil || next != before {
 		if back := interactive(ctx, "sudo", "nixos-rebuild", "switch", "--store-path", before); back != nil {
-			err = errors.Join(err, fmt.Errorf("going back to the previous system failed too: %w", back))
+			err = errors.Join(err, fmt.Errorf(lang.T("going back to the previous system failed too: %w"), back))
 		}
 	}
 	return false, err

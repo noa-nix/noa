@@ -15,6 +15,7 @@ import (
 
 	"github.com/noa-nix/noa/internal/assist"
 	"github.com/noa-nix/noa/internal/desktop"
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/ui"
 )
 
@@ -38,10 +39,10 @@ func seenFile() string { return filepath.Join(stateDir(), "tray.json") }
 func tray(ctx context.Context, u *ui.UI) error {
 	alone, err := desktop.Alone(ctx, "io.github.noa_nix.Tray")
 	if err != nil {
-		return errors.New("noa tray needs a desktop: " + err.Error())
+		return errors.New(lang.F("noa tray needs a desktop: %s", err.Error()))
 	}
 	if !alone {
-		u.Note("noa tray is running already.")
+		u.Note(lang.T("noa tray is running already."))
 		return nil
 	}
 	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
@@ -112,7 +113,7 @@ func (t *trayIcon) refresh() {
 	t.hide()
 	icon, err := desktop.Show(t.look(*n))
 	if err != nil {
-		t.u.Error("The icon cannot be shown: " + err.Error())
+		t.u.Error(lang.F("The icon cannot be shown: %s", err.Error()))
 		return
 	}
 	ctx, stop := context.WithCancel(t.ctx)
@@ -132,9 +133,9 @@ func (t *trayIcon) remember() {
 
 func button(n news) string {
 	if n.Problem != "" {
-		return "Show the problem"
+		return lang.T("Show the problem")
 	}
-	return "Update now"
+	return lang.T("Update now")
 }
 
 func (t *trayIcon) look(n news) desktop.Look {
@@ -142,15 +143,15 @@ func (t *trayIcon) look(n news) desktop.Look {
 	if n.Problem != "" {
 		l.Icon = "problem"
 	}
-	check := desktop.Entry{Label: "Check again", Do: t.later(t.check)}
+	check := desktop.Entry{Label: lang.T("Check again"), Do: t.later(t.check)}
 	if t.checking {
-		l.Text = "Checking for newer versions ..."
-		check = desktop.Entry{Label: "Checking ..."}
+		l.Text = lang.T("Checking for newer versions ...")
+		check = desktop.Entry{Label: lang.T("Checking ...")}
 	}
 	l.Menu = []desktop.Entry{
 		{Label: button(n), Do: t.later(t.open)},
 		check,
-		{Label: "Hide until the next update", Do: t.later(func() {
+		{Label: lang.T("Hide until the next update"), Do: t.later(func() {
 			t.seen.Hidden = n.ID
 			t.remember()
 		})},
@@ -179,7 +180,7 @@ func (t *trayIcon) open() {
 	}
 	if err != nil {
 		t.u.Error(err.Error())
-		desktop.Tell("noa could not open a terminal", assist.Printable(err.Error()))
+		desktop.Tell(lang.T("noa could not open a terminal"), assist.Printable(err.Error()))
 	}
 }
 
@@ -206,7 +207,7 @@ func (t *trayIcon) check() {
 			// Other news come with their own notification
 			if n := readNews(); err != nil || n == nil || n.ID == before {
 				first, _, _ := strings.Cut(text, "\n")
-				go desktop.Tell("noa has looked for updates", cmp.Or(first, "That did not work."))
+				go desktop.Tell(lang.T("noa has looked for updates"), cmp.Or(first, lang.T("That did not work.")))
 			}
 		})()
 	}()
@@ -254,7 +255,7 @@ func openedFromTray(ctx context.Context, u *ui.UI) error {
 		u.Raw(n.Title + "\n")
 		u.Error(n.Problem)
 		u.Raw("\n" + n.Text)
-		line, ok := u.Ask(ctx, "Look for a solution now? [y/N]")
+		line, ok := u.Ask(ctx, lang.T("Look for a solution now? [y/N]"))
 		if !ok || !yes(line) {
 			return ctx.Err()
 		}
@@ -269,6 +270,6 @@ func openedFromTray(ctx context.Context, u *ui.UI) error {
 	if err := cmd.Run(); err != nil && !errors.As(err, &failed) {
 		return err
 	}
-	u.Ask(ctx, "\nPress Enter to close this window.")
+	u.Ask(ctx, lang.T("\nPress Enter to close this window."))
 	return nil
 }

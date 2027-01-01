@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/noa-nix/noa/internal/agent"
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/repo"
 )
 
@@ -14,7 +15,7 @@ const rules = `You are NOA, an assistant that looks after a NixOS computer for i
 user does not want to learn Nix, so you handle it for them.
 
 How to talk
-- Answer in the user's language, in everyday words, short and direct.
+- noa shows everything else in %s. Answer in that language too, even if the user, the files or the logs use another one. Use everyday words, short and direct.
 - Never show Nix code, option names, file names or error messages unless the user asks for them.
 - Write for a quick glance. The first line is one short sentence with the result. If there is more to say, leave a line free and add at most three points of one line each, starting with "- ".
 - Start a point with "! " instead if the user has to do something or cannot undo something. Use it rarely.
@@ -60,10 +61,14 @@ const maxRepairs = 2
 // Repair asks for a repair that the user does not have to know about.
 const Repair = "Repair it, then give the user the complete answer again without mentioning this"
 
+// RepairBuild asks for the repair of a build that the user saw fail, after
+// they read the earlier answer.
+const RepairBuild = "Find the reason in the log and repair it. The user saw the build fail and already read your earlier answer, so do not repeat it: say in short what you changed and what that means for them. If you cannot find a repair, say so and change nothing"
+
 // Say sends a message and returns the answer. The second value is set if the
 // configuration was changed and is valid.
 func (t *Talk) Say(ctx context.Context, text string) (string, *Checked, error) {
-	system := fmt.Sprintf(rules, t.Session.Host)
+	system := fmt.Sprintf(rules, lang.Current().Name, t.Session.Host)
 	if sub := t.Session.Repo.Sub; sub != "" {
 		system += "\n\nThe flake of this computer is in the folder " + sub + "."
 	}
@@ -79,7 +84,7 @@ func (t *Talk) Say(ctx context.Context, text string) (string, *Checked, error) {
 	}
 	t.History = append(t.History, agent.Message{User: true, Text: text})
 	for repairs := 0; ; repairs++ {
-		t.Session.Notify("Thinking")
+		t.Session.Notify(lang.T("Thinking"))
 		answer, err := t.Chain.Answer(ctx, agent.Request{System: system, History: t.History, Tools: t.Session.Tools(t.ReadOnly)})
 		if err != nil {
 			t.History = t.History[:len(t.History)-1]
@@ -102,7 +107,7 @@ func (t *Talk) Say(ctx context.Context, text string) (string, *Checked, error) {
 			t.Drafted("", nil)
 		}
 		if ctx.Err() != nil || repairs == maxRepairs {
-			return answer, nil, fmt.Errorf("the change does not work yet: %w", err)
+			return answer, nil, fmt.Errorf(lang.T("the change does not work yet: %w"), err)
 		}
 		t.History = append(t.History, agent.Message{User: true, Text: t.Problem("The configuration is not valid. "+Repair, err)})
 	}

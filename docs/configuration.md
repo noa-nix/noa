@@ -14,6 +14,7 @@ host: <host-name>         # default: the name of the computer
 inputs: [nixpkgs]         # what noa may fetch and update; default: all inputs
 use-gh-login: false       # see below
 push: false               # see below
+language: de              # en or de; default: the one of your locale
 
 # The AI services in the order in which they are tried
 providers:
@@ -33,11 +34,12 @@ With the NixOS module, `programs.noa.settings` writes the file for all users.
 |---------|-------------|
 | `providers` | If one service is down or its limit is reached, the next one continues. noa asks before it uses a service with a key, because that may cost money. Set `paid: false` if it does not. Without this setting noa uses only Claude Code |
 | `use-gh-login` | Lets the search for updates use the GitHub login of the `gh` program, because GitHub allows only 60 requests per hour without one. Off by default, and only you can turn it on for yourself, not `/etc/noa` |
+| `language` | The language of everything noa says, the answers of the AI included. noa speaks English (`en`) and German (`de`). Without this setting it follows your locale (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, then `LANG`), and uses English for any other language |
 | `push` | Runs `git push` when a change is saved and the new system is active. This also pushes your own earlier commits on that branch. If it does not work, the change stays active and noa tells you. Off by default, and only you can turn it on for yourself, not `/etc/noa` |
 
 Without any AI service, `update`, `search`, `history` and `rollback` still work, and `install` and `remove` do for exact names. `remove` then only touches simple lists of programs and lines like `programs.vlc.enable = true;`.
 
-Put instructions that apply to every request, such as "answer in German", into `~/.config/noa/instructions.md`.
+Put instructions that apply to every request, such as "explain what a change is good for", into `~/.config/noa/instructions.md`.
 
 ## Updates in the Background
 

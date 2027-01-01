@@ -17,6 +17,7 @@ import (
 	"github.com/noa-nix/noa/internal/assist"
 	"github.com/noa-nix/noa/internal/command"
 	"github.com/noa-nix/noa/internal/config"
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/repo"
 	"github.com/noa-nix/noa/internal/ui"
 )
@@ -25,22 +26,24 @@ var version = "dev"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	language, _ := lang.Pick("", os.Getenv) // until the settings are read
+	lang.Use(language)
 	u := ui.New()
 	args := os.Args[1:]
 	err := run(ctx, u, args)
 	// Somebody else changed the configuration, so the plan has to be made again
 	for again, tries := (*outdated)(nil), 0; errors.As(err, &again) && tries < 2; tries++ {
-		u.Warn("\nYour configuration changed while noa was working on it, so nothing was applied.\nnoa now makes the plan again and asks you once more.\n")
+		u.Warn(lang.T("\nYour configuration changed while noa was working on it, so nothing was applied.\nnoa now makes the plan again and asks you once more.\n"))
 		err = run(ctx, u, again.args)
 	}
 	stop()
 	switch {
 	case errors.Is(err, context.Canceled):
-		u.Abort(ui.Waiting, "stopped")
-		u.Note("Stopped. Nothing was changed.")
+		u.Abort(ui.Waiting, lang.T("stopped"))
+		u.Note(lang.T("Stopped. Nothing was changed."))
 		os.Exit(130)
 	case err != nil:
-		u.Abort(ui.Failed, "did not work")
+		u.Abort(ui.Failed, lang.T("did not work"))
 		u.Error(assist.Cause(err))
 		os.Exit(1)
 	}
@@ -56,7 +59,7 @@ func words(args []string) (rest []string, dry, help bool, err error) {
 		case a == "-h" || a == "--help":
 			help = true
 		case strings.HasPrefix(a, "-"):
-			return nil, false, false, fmt.Errorf("unknown option %s, see noa help", a)
+			return nil, false, false, errors.New(lang.F("unknown option %s, see noa help", a))
 		default:
 			rest = append(rest, a)
 		}
@@ -90,9 +93,14 @@ func run(ctx context.Context, u *ui.UI, args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	language, err := lang.Pick(cfg.Language, os.Getenv)
+	if err != nil {
+		return err
+	}
+	lang.Use(language)
 	commands, broken := command.Load(cfg.CommandDirs...)
 	if broken != nil {
-		u.Error("Some commands cannot be used:\n" + broken.Error())
+		u.Error(lang.F("Some commands cannot be used:\n%s", broken.Error()))
 	}
 	if place, err := repo.Look(cfg.Repo); err == nil {
 		cfg.Repo = place.Dir // without links
@@ -152,7 +160,7 @@ func run(ctx context.Context, u *ui.UI, args []string) (err error) {
 
 	if fixed != nil && fixed.Name == "prepare" {
 		if place, err := repo.Look(cfg.Repo); err != nil || place.Kind != repo.Ready {
-			return cmp.Or(err, errors.New("noa has to set up something first. Run noa once in a terminal."))
+			return cmp.Or(err, errors.New(lang.T("noa has to set up something first. Run noa once in a terminal.")))
 		}
 		if os.Getenv(needsPower) != "" {
 			// Before noa makes its copy, which would be out of date afterwards
@@ -208,9 +216,11 @@ func run(ctx context.Context, u *ui.UI, args []string) (err error) {
 		}
 	}
 	chain := &agent.Chain{Providers: providers}
-	chain.OnSwitch = func(name string, err error) { u.Note(name + " is not available: " + assist.Printable(err.Error())) }
+	chain.OnSwitch = func(name string, err error) {
+		u.Note(lang.F("%s is not available: %s", name, assist.Printable(err.Error())))
+	}
 	chain.AllowPaid = func(name string) bool {
-		line, _ := u.Ask(ctx, name+" costs money per request. Use it? [y/N]")
+		line, _ := u.Ask(ctx, lang.F("%s costs money per request. Use it? [y/N]", name))
 		return yes(line)
 	}
 	a.talk = &assist.Talk{Session: s, Chain: chain, ReadOnly: cmd.ReadOnly, Extra: cfg.Instructions}
@@ -255,10 +265,10 @@ func yes(s string) bool {
 
 func usage(u *ui.UI, commands map[string]*command.Command) {
 	var b strings.Builder
-	b.WriteString("noa \"what you want, in your own words\"\n\nCommands\n")
+	b.WriteString(lang.T("noa \"what you want, in your own words\"\n\nCommands\n"))
 	for _, c := range append(command.Sorted(commands), command.Fixed...) {
 		fmt.Fprintf(&b, "  %-24s %s\n", c.Usage(), c.Description)
 	}
-	b.WriteString("\nOptions\n  --dry-run                show the result, apply nothing\n\nYour own commands go into ~/.config/noa/commands/<name>.md")
+	b.WriteString(lang.T("\nOptions\n  --dry-run                show the result, apply nothing\n\nYour own commands go into ~/.config/noa/commands/<name>.md"))
 	u.Raw(b.String())
 }

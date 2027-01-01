@@ -12,7 +12,7 @@ var (
 	storeHash = regexp.MustCompile(`^[0-9a-z]{32}-`)
 	// Files that end up in a system closure and look like "name-1.conf".
 	fileLike = regexp.MustCompile(`\.(conf|service|socket|timer|target|json|toml|yaml|patch|diff|sh|rules|hook|desktop|xml|tar|tgz|gz|bz2|xz|zip|deb|pem|crt|drv)$`)
-	suffixes = []string{"bin", "dev", "lib", "man", "doc", "devdoc", "info", "out", "data", "debug", "static", "terminfo", "getent", "modules", "zstd", "xz"}
+	suffixes = []string{"bin", "dev", "lib", "man", "doc", "devdoc", "info", "out", "data", "debug", "static", "terminfo", "getent", "modules", "zstd", "xz", "env"}
 )
 
 // Name returns the name part of a store path, without the hash and ".drv".

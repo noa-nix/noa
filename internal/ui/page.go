@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // Kind says what a line of a page is.
@@ -103,18 +105,18 @@ func turn(key string, top, room, total int) (int, bool) {
 
 func page(title string, lines []string, top, room, width int) string {
 	end := min(len(lines), top+room)
-	where := "all of it"
+	where := lang.T("all of it")
 	if len(lines) > room {
-		where = fmt.Sprintf("lines %d to %d of %d", top+1, end, len(lines))
+		where = lang.F("lines %d to %d of %d", top+1, end, len(lines))
 	}
 	out := []string{join(width, cell{bold + blue, title, max(0, width-length(where))}, cell{dim, where, 0}), ""}
 	out = append(out, lines[top:end]...)
 	for range room - (end - top) {
 		out = append(out, "")
 	}
-	keys := []Option{{'q', "close"}}
+	keys := []Option{{'q', lang.T("close")}}
 	if len(lines) > room {
-		keys = append(keys, Option{'↓', "down"}, Option{'↑', "up"}, Option{'␣', "next page"})
+		keys = append(keys, Option{'↓', lang.T("down")}, Option{'↑', lang.T("up")}, Option{'␣', lang.T("next page")})
 	}
 	out = append(out, "", options(keys, width)[0])
 	return "\x1b[?2026h\x1b[H\x1b[?7l\x1b[K" + strings.Join(out, "\r\n\x1b[K") + "\x1b[J\x1b[?7h\x1b[?2026l"

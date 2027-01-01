@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // terminals lists programs and what they need before the command.
@@ -46,7 +48,7 @@ func terminal(command []string) ([]string, error) {
 			return append(append([]string{path}, t[1:]...), command...), nil
 		}
 	}
-	return nil, errors.New("no terminal was found. Set the variable TERMINAL to the one you use")
+	return nil, errors.New(lang.T("no terminal was found. Set the variable TERMINAL to the one you use"))
 }
 
 // OpenTerminal runs a command in a new terminal. systemd starts it, so that it

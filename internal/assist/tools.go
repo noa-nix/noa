@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 
 	"github.com/noa-nix/noa/internal/agent"
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/repo"
 )
 
@@ -107,7 +108,7 @@ func (s *Session) files() ([]string, error) {
 }
 
 func (s *Session) listFiles(context.Context, map[string]string) (string, error) {
-	s.Notify("Looking at your configuration")
+	s.Notify(lang.T("Looking at your configuration"))
 	f, err := s.files()
 	return strings.Join(f, "\n"), err
 }
@@ -117,7 +118,7 @@ func (s *Session) readFile(_ context.Context, a map[string]string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	s.Notify("Reading " + a["path"])
+	s.Notify(lang.F("Reading %s", a["path"]))
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return "", fmt.Errorf("%s does not exist or cannot be read", a["path"])
@@ -126,7 +127,7 @@ func (s *Session) readFile(_ context.Context, a map[string]string) (string, erro
 }
 
 func (s *Session) searchFiles(_ context.Context, a map[string]string) (string, error) {
-	s.Notify("Looking at your configuration")
+	s.Notify(lang.T("Looking at your configuration"))
 	names, err := s.files()
 	if err != nil {
 		return "", err
@@ -178,7 +179,7 @@ func (s *Session) editFile(ctx context.Context, a map[string]string) (string, er
 		if n := strings.Count(string(data), a["old_text"]); a["old_text"] == "" || n != 1 {
 			return fmt.Errorf("old_text occurs %d times, it must occur exactly once", n)
 		}
-		s.Notify("Changing " + a["path"])
+		s.Notify(lang.F("Changing %s", a["path"]))
 		return os.WriteFile(p, []byte(strings.Replace(string(data), a["old_text"], a["new_text"], 1)), 0o600)
 	})
 }
@@ -188,7 +189,7 @@ func (s *Session) writeFile(ctx context.Context, a map[string]string) (string, e
 	if err != nil {
 		return "", err
 	}
-	s.Notify("Writing " + a["path"])
+	s.Notify(lang.F("Writing %s", a["path"]))
 	return "done", s.change(ctx, func() error {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			return err
@@ -202,7 +203,7 @@ func (s *Session) deleteFile(ctx context.Context, a map[string]string) (string, 
 	if err != nil {
 		return "", err
 	}
-	s.Notify("Removing " + a["path"])
+	s.Notify(lang.F("Removing %s", a["path"]))
 	return "done", s.change(ctx, func() error { return os.Remove(p) })
 }
 
@@ -248,7 +249,7 @@ func kept[T any](ctx context.Context, s *Session, name, what string, make func()
 		return list, nil
 	}
 	if ctx.Value(quiet{}) == nil {
-		s.Notify("Listing all available " + what + " (once after each update)")
+		s.Notify(lang.F("Listing all available %s (once after each update)", lang.T(what)))
 	}
 	if list, err = make(); err != nil {
 		return list, err
@@ -275,7 +276,7 @@ func (s *Session) packages(ctx context.Context) ([]pkg, error) {
 	if s.index != nil {
 		return s.index, nil
 	}
-	index, err := kept(ctx, s, "packages", "programs", func() ([]pkg, error) {
+	index, err := kept(ctx, s, "packages", lang.N("programs"), func() ([]pkg, error) {
 		out, err := s.Run.Run(ctx, nil, "nix", "search", "--json", "--inputs-from", s.Repo.Flake(s.base), "nixpkgs", "^")
 		if err != nil {
 			return nil, err
@@ -361,7 +362,7 @@ func (s *Session) allOptions(ctx context.Context) (map[string]option, error) {
 	if s.options != nil {
 		return s.options, nil
 	}
-	options, err := kept(ctx, s, "options", "settings", func() (map[string]option, error) {
+	options, err := kept(ctx, s, "options", lang.N("settings"), func() (map[string]option, error) {
 		out, err := s.Run.Run(ctx, nil, "nix", "build", "--no-link", "--print-out-paths", "--no-write-lock-file", s.attr(s.base, "system.build.manual.optionsJSON"))
 		if err != nil {
 			return nil, err
@@ -381,12 +382,12 @@ func (s *Session) allOptions(ctx context.Context) (map[string]option, error) {
 }
 
 func (s *Session) searchOptions(ctx context.Context, a map[string]string) (string, error) {
-	s.Notify("Searching settings: " + a["query"])
+	s.Notify(lang.F("Searching settings: %s", a["query"]))
 	all, err := s.allOptions(ctx)
 	if err != nil {
 		return "", err
 	}
-	s.Notify("Searching settings: " + a["query"])
+	s.Notify(lang.F("Searching settings: %s", a["query"]))
 	if o, ok := all[strings.TrimSpace(a["query"])]; ok {
 		return fmt.Sprintf("%s\ntype: %s\ndefault: %s\nexample: %s\n%s", a["query"], o.Type, o.Default, o.Example, o.Description), nil
 	}
@@ -409,7 +410,7 @@ func (s *Session) optionValue(ctx context.Context, a map[string]string) (string,
 	if !optionName.MatchString(a["option"]) {
 		return "", errors.New("that is not an option name")
 	}
-	s.Notify("Looking at your configuration")
+	s.Notify(lang.T("Looking at your configuration"))
 	files, err := s.Copy.Changes()
 	if err != nil {
 		return "", err

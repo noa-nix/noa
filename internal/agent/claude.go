@@ -20,6 +20,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/proc"
 )
 
@@ -55,7 +56,7 @@ func claudeEnv(env []string) []string {
 func (c Claude) Answer(ctx context.Context, r Request) (string, error) {
 	bin, err := exec.LookPath("claude")
 	if err != nil {
-		return "", errors.New("Claude Code is not installed")
+		return "", errors.New(lang.T("Claude Code is not installed"))
 	}
 	srv, err := serveTools(r.Tools)
 	if err != nil {
@@ -139,7 +140,7 @@ type toolServer struct {
 	http       *http.Server
 }
 
-var errNoTools = errors.New("it could not connect to noa's tools")
+var errNoTools error = message(lang.N("it could not connect to noa's tools"))
 
 // reached returns an error if the provider answered without noa's tools: it
 // then only knows that it cannot do anything.

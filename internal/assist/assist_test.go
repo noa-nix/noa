@@ -25,6 +25,19 @@ func (r runner) Run(_ context.Context, _ func(string), name string, args ...stri
 	return r(name + " " + strings.Join(args, " "))
 }
 
+// lines is a runner whose output also goes line by line to the caller.
+type lines func(line string) (string, error)
+
+func (r lines) Run(_ context.Context, onLine func(string), name string, args ...string) (string, error) {
+	out, err := r(name + " " + strings.Join(args, " "))
+	if onLine != nil {
+		for l := range strings.Lines(out) {
+			onLine(strings.TrimSuffix(l, "\n"))
+		}
+	}
+	return out, err
+}
+
 const token = "hunter2-very-secret"
 
 func session(t *testing.T) *Session {
@@ -636,6 +649,50 @@ func TestAFinishedSystemIsComparedCompletely(t *testing.T) {
 	c, err := s.Check(t.Context())
 	if err != nil || !c.Exact || len(c.Updates) != 1 || c.Updates[0].To != "2.0" || strings.Join(c.Again, " ") != "vlc" {
 		t.Errorf("%+v %v", c, err)
+	}
+}
+
+// A repair after a failed build must not hide what the update brings, which
+// is downloaded by then and so no longer in the plan.
+func TestARepairKeepsWhatWasDownloaded(t *testing.T) {
+	s := session(t)
+	const h = "/nix/store/00000000000000000000000000000000-"
+	fetch := "these paths will be fetched (1.0 MiB download, 2.0 MiB unpacked):\n  "
+	plan := fetch + h + "firefox-2.0\n  " + h + "vlc-4.0\n  " + h + "python3-3.14.11-doc\n"
+	eval := s.Run
+	s.Run = lines(func(line string) (string, error) {
+		switch {
+		case line == "nix-store -qR /run/current-system":
+			return h + "firefox-1.0\n" + h + "vlc-3.0\n" + h + "python3-3.14.10-doc", nil
+		case strings.HasPrefix(line, "nix build --dry-run"):
+			return plan, nil
+		}
+		return eval.(runner)(line)
+	})
+	check := func(content string) []nix.Change {
+		t.Helper()
+		if _, err := call(t, s, "write_file", map[string]string{"path": "host.nix", "content": content}); err != nil {
+			t.Fatal(err)
+		}
+		c, err := s.Check(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Updates
+	}
+	if u := check("update"); len(u) != 3 {
+		t.Fatalf("%+v", u)
+	}
+	// firefox and vlc came before the build failed; the repair drops the manual of Python
+	plan = fetch + h + "python3-3.14.11\n"
+	u := check("repaired")
+	var names []string
+	for _, c := range u {
+		names = append(names, c.Name+" "+c.To)
+	}
+	slices.Sort(names)
+	if strings.Join(names, ", ") != "firefox 2.0, python3 3.14.11, vlc 4.0" {
+		t.Error(names)
 	}
 }
 

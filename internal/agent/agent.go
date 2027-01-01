@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // Param is one text parameter of a tool.
@@ -85,7 +87,13 @@ type Chain struct {
 }
 
 // ErrNoProvider means that no model could be reached.
-var ErrNoProvider = errors.New("no AI service is available")
+var ErrNoProvider error = message(lang.N("no AI service is available"))
+
+// message is an error whose text is translated when it is shown, because it
+// is made before the language is known.
+type message string
+
+func (m message) Error() string { return lang.T(string(m)) }
 
 // Answer returns the first answer. A provider that failed is not asked again.
 func (c *Chain) Answer(ctx context.Context, r Request) (string, error) {
@@ -112,7 +120,7 @@ func (c *Chain) Answer(ctx context.Context, r Request) (string, error) {
 			out, err = p.Answer(ctx, r) // usually the computer was just busy
 		}
 		if err == nil && strings.TrimSpace(out) == "" {
-			err = errors.New("the answer was empty")
+			err = errors.New(lang.T("the answer was empty"))
 		}
 		if err == nil {
 			return out, nil

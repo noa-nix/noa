@@ -13,10 +13,11 @@ import (
 
 	"github.com/noa-nix/noa/internal/assist"
 	"github.com/noa-nix/noa/internal/command"
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/ui"
 )
 
-const withoutAI = "noa cannot do this without an AI service. These commands work without one: update, install, remove, search, history and rollback."
+var withoutAI = lang.N("noa cannot do this without an AI service. These commands work without one: update, install, remove, search, history and rollback.")
 
 // installPlainly adds programs by their exact names, for when no AI can be
 // reached. It is false if there is nothing to do.
@@ -28,7 +29,7 @@ func (a *app) installPlainly(ctx context.Context, words []string) (bool, error) 
 	var names []string
 	for _, p := range programs {
 		if p.Installed {
-			a.Note(assist.Printable(p.Name) + " is already installed.")
+			a.Note(lang.F("%s is already installed.", assist.Printable(p.Name)))
 			continue
 		}
 		names = append(names, p.Name)
@@ -41,7 +42,7 @@ func (a *app) installPlainly(ctx context.Context, words []string) (bool, error) 
 		return false, err
 	}
 	if len(places) == 0 {
-		return false, errors.New("Your configuration has no simple list of programs that noa could extend without AI.")
+		return false, errors.New(lang.T("Your configuration has no simple list of programs that noa could extend without AI."))
 	}
 	place := places[0]
 	if len(places) > 1 {
@@ -49,7 +50,7 @@ func (a *app) installPlainly(ctx context.Context, words []string) (bool, error) 
 		for _, p := range places {
 			shown = append(shown, fmt.Sprintf("%-34s %s", assist.Printable(p.Path), assist.Printable(p.Name)))
 		}
-		chosen := a.choose(ctx, "Your configuration has several lists of programs:", shown, false)
+		chosen := a.choose(ctx, lang.T("Your configuration has several lists of programs:"), shown, false)
 		if chosen == nil {
 			return false, ctx.Err()
 		}
@@ -64,9 +65,9 @@ func (a *app) choose(ctx context.Context, title string, places []string, several
 	const most = 9
 	shown := places[:min(most, len(places))]
 	several = several && len(shown) == len(places)
-	question := "Which one? (Enter to cancel)"
+	question := lang.T("Which one? (Enter to cancel)")
 	if several {
-		question = "Which one? (a number, all, or Enter to cancel)"
+		question = lang.T("Which one? (a number, all, or Enter to cancel)")
 	}
 	var b strings.Builder
 	b.WriteString(title + "\n")
@@ -86,7 +87,7 @@ func (a *app) choose(ctx context.Context, title string, places []string, several
 	if n, err := strconv.Atoi(line); err == nil && n >= 1 && n <= len(shown) {
 		return []int{n - 1}
 	}
-	a.Note("Nothing was changed.")
+	a.Note(lang.T("Nothing was changed."))
 	return nil
 }
 
@@ -107,7 +108,7 @@ func (a *app) removePlainly(ctx context.Context, words []string) (bool, error) {
 			for _, e := range found {
 				places = append(places, where(e))
 			}
-			chosen := a.choose(ctx, assist.Printable(w)+" is in several places of your configuration:", places, true)
+			chosen := a.choose(ctx, lang.F("%s is in several places of your configuration:", assist.Printable(w)), places, true)
 			if chosen == nil {
 				return false, ctx.Err()
 			}
@@ -128,7 +129,7 @@ func (a *app) removePlainly(ctx context.Context, words []string) (bool, error) {
 			return false, err
 		}
 		if len(left) > 0 {
-			a.Note("Your configuration also mentions " + assist.Printable(w) + " here, which noa leaves as it is:\n" + listed(left))
+			a.Note(lang.F("Your configuration also mentions %s here, which noa leaves as it is:\n%s", assist.Printable(w), listed(left)))
 		}
 	}
 	return true, nil
@@ -143,11 +144,11 @@ func (a *app) stays(ctx context.Context, name string) error {
 	shown := assist.Printable(name)
 	switch {
 	case len(left) > 0:
-		return errors.New("Nothing was changed. Without AI, noa only removes a program from a simple list, or a line that turns it on. For " + shown + " it found only this:\n" + listed(left))
+		return errors.New(lang.F("Nothing was changed. Without AI, noa only removes a program from a simple list, or a line that turns it on. For %s it found only this:\n%s", shown, listed(left)))
 	case a.session.Has(ctx, name):
-		return errors.New("Nothing was changed. " + shown + " is installed, but your configuration does not name it. Something else brings it along.")
+		return errors.New(lang.F("Nothing was changed. %s is installed, but your configuration does not name it. Something else brings it along.", shown))
 	}
-	return errors.New("Nothing was changed. Your configuration does not mention " + shown + ". Without AI, noa needs the exact name.")
+	return errors.New(lang.F("Nothing was changed. Your configuration does not mention %s. Without AI, noa needs the exact name.", shown))
 }
 
 func where(e assist.Entry) string {
@@ -167,7 +168,7 @@ func listed(all []assist.Entry) string {
 		out = append(out, "  "+where(e))
 	}
 	if more := len(all) - most; more > 0 {
-		out = append(out, fmt.Sprintf("  and %d more", more))
+		out = append(out, lang.F("  and %d more", more))
 	}
 	return strings.Join(out, "\n")
 }
@@ -194,7 +195,7 @@ func correct(ctx context.Context, u *ui.UI, args []string, commands map[string]*
 		return args
 	}
 	fixed := append([]string{name}, args[1:]...)
-	line, ok := u.Ask(ctx, "Did you mean \"noa "+assist.Printable(strings.Join(fixed, " "))+"\"? [Y/n]")
+	line, ok := u.Ask(ctx, lang.F("Did you mean \"noa %s\"? [Y/n]", assist.Printable(strings.Join(fixed, " "))))
 	if ok && (strings.TrimSpace(line) == "" || yes(line)) {
 		return fixed
 	}

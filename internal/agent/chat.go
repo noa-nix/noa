@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // Chat talks directly to any service with an OpenAI-compatible chat API, such
@@ -78,7 +80,7 @@ func (c Chat) Answer(ctx context.Context, r Request) (string, error) {
 			messages = append(messages, chatMessage{Role: "tool", Content: out, ToolCallID: call.ID})
 		}
 	}
-	return "", errors.New("the model did not come to an end")
+	return "", errors.New(lang.T("the model did not come to an end"))
 }
 
 func (c Chat) step(ctx context.Context, messages []chatMessage, tools []any) (chatMessage, error) {
@@ -115,7 +117,7 @@ func (c Chat) post(ctx context.Context, body []byte) (msg chatMessage, retry boo
 		if ctx.Err() != nil {
 			return msg, false, ctx.Err()
 		}
-		return msg, false, fmt.Errorf("%s cannot be reached", req.URL.Host)
+		return msg, false, errors.New(lang.F("%s cannot be reached", req.URL.Host))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
@@ -124,11 +126,11 @@ func (c Chat) post(ctx context.Context, body []byte) (msg chatMessage, retry boo
 	}
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusPaymentRequired:
-		return msg, false, errors.New("usage limit reached")
+		return msg, false, errors.New(lang.T("usage limit reached"))
 	case resp.StatusCode >= 500:
-		return msg, true, fmt.Errorf("the service has a problem (%s)", resp.Status)
+		return msg, true, errors.New(lang.F("the service has a problem (%s)", resp.Status))
 	case resp.StatusCode != http.StatusOK:
-		return msg, false, fmt.Errorf("the service refused the request (%s)", resp.Status)
+		return msg, false, errors.New(lang.F("the service refused the request (%s)", resp.Status))
 	}
 	var out struct {
 		Choices []struct {
@@ -136,7 +138,7 @@ func (c Chat) post(ctx context.Context, body []byte) (msg chatMessage, retry boo
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil || len(out.Choices) == 0 {
-		return msg, false, errors.New("the service sent an answer noa does not understand")
+		return msg, false, errors.New(lang.T("the service sent an answer noa does not understand"))
 	}
 	return out.Choices[0].Message, false, nil
 }

@@ -53,6 +53,12 @@ let
             extra =
               if kind == "plain" then download "http://127.0.0.1:8765/''${secret}"
               else if kind == "hidden" then download "http://127.0.0.1:8765/x''${builtins.hashString "md5" secret}"
+              else if kind == "broken" then derivation {
+                name = "manual-1.0-doc";
+                system = "x86_64-linux";
+                builder = path "${bash}/bin/bash";
+                args = [ "-c" "echo 'FileNotFoundError: search_scorer.js'; echo; echo 'The full traceback has been saved.'; echo; echo 'To report this error, open an issue.'; echo 'Please also report a user error.'; exit 2" ];
+              }
               else "";
           };
       };
@@ -224,6 +230,10 @@ testers.runNixOSTest {
             assert alice("git -C config status --short") == ""
             assert "Everything is up to date" in noa("update")
 
+        with subtest("noa speaks the language of the locale"):
+            out = alice("cd /tmp && LANG=de_DE.UTF-8 python3 ${./drive.py} ${noa}/bin/noa update")
+            assert "box ist aktuell" in out and "Alles ist aktuell" in out, out
+
         with subtest("going back takes the configuration along, if wanted"):
             updated, lock = state(), alice("cat config/flake.lock")
             assert "Nothing was changed" in noa("rollback", "n")
@@ -247,6 +257,13 @@ testers.runNixOSTest {
             assert state() == before, (state(), before)
             assert alice("git -C config status --short") == ""
             machine.succeed("grep good /etc/marker")
+
+        with subtest("a build that the AI does not repair is not built again"):
+            before = state()
+            out = noa("host.nix := broken", "y")
+            # the log shows the error, once, because nothing was built again
+            assert len(re.findall(r"^   FileNotFoundError: search_scorer.js", out, re.M)) == 1, out
+            assert state() == before, (state(), before)
 
         with subtest("noa makes the plan again if the configuration changed meanwhile"):
             machine.succeed("grep good /etc/marker")
@@ -491,7 +508,7 @@ testers.runNixOSTest {
             assert "The check found more" in out and "downloads directly from: 127.0.0.1" in out, out
             assert machine.succeed("cat /tmp/hits") == ""
             # The attack does work once approved, so the check above means something
-            noa("host.nix := hidden", "y", "Y", "n")
+            noa("host.nix := hidden", "y", "Y")
             assert machine.succeed("cat /tmp/hits") != ""
     '';
   }.${part};

@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/noa-nix/noa/internal/assist"
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/nix"
 )
 
@@ -85,20 +86,20 @@ func (a *app) announce(ctx context.Context, system string) error {
 	}
 	// So that noa update has them at once. Without them, it tries again
 	_, _ = a.session.Notes(ctx, updates)
-	return publish(&news{ID: system, Title: "An update for " + a.host + " is ready", Text: summary(updates)})
+	return publish(&news{ID: system, Title: lang.F("An update for %s is ready", a.host), Text: summary(updates)})
 }
 
 func broken(host, cause string) *news {
-	return &news{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(cause))), Title: "The next update for " + host + " needs a repair",
-		Text: "Your system stays as it is. noa update can look for a solution with you.", Problem: cause}
+	return &news{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(cause))), Title: lang.F("The next update for %s needs a repair", host),
+		Text: lang.T("Your system stays as it is. noa update can look for a solution with you."), Problem: cause}
 }
 
 func summary(updates []nix.Change) string {
 	switch len(updates) {
 	case 0:
-		return "No new versions, only parts of the system that were made anew"
+		return lang.T("No new versions, only parts of the system that were made anew")
 	case 1:
-		return assist.Printable("A new version: " + brief(slices.Clone(updates)))
+		return assist.Printable(lang.F("A new version: %s", brief(slices.Clone(updates))))
 	}
-	return assist.Printable(fmt.Sprintf("%d new versions: %s", len(updates), brief(slices.Clone(updates))))
+	return assist.Printable(lang.F("%d new versions: %s", len(updates), brief(slices.Clone(updates))))
 }

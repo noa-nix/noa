@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 const (
@@ -219,7 +221,7 @@ func (b *Board) lines(width, rows int, now time.Time) []string {
 			part = append(part, join(width, cell{"", "", 4}, cell{"", r.Name, name}, cell{dim, r.From, 18}, cell{green, r.To, 18}, cell{dim, r.Text, 0}))
 		}
 		if more := len(b.Rows) - rows; more > 0 {
-			part = append(part, join(width, cell{"", "", 4}, cell{dim, fmt.Sprintf("and %d more", more), 0}))
+			part = append(part, join(width, cell{"", "", 4}, cell{dim, lang.F("and %d more", more), 0}))
 		}
 		parts = append(parts, part)
 	}
@@ -327,7 +329,11 @@ func options(all []Option, width int) []string {
 	var out []string
 	line, used := "", 0
 	for i, o := range all {
-		text, style := fmt.Sprintf(" %c  %s ", o.Key, o.Label), other
+		key := o.Key
+		if key == 'y' && lang.Current() == lang.German {
+			key = 'j'
+		}
+		text, style := fmt.Sprintf(" %c  %s ", key, o.Label), other
 		if i == 0 {
 			style = first
 		}

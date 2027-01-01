@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // channel matches what configurations without a flake use: <name/path>, and
@@ -107,7 +109,7 @@ func flakeFor(host, system string, inputs []input) string {
 // It keeps the version of NixOS that is running. hint tells the AI what it
 // needs to know if the result does not work yet.
 func (s *Session) AddFlake(ctx context.Context) (hint string, err error) {
-	s.Notify("Writing flake.nix")
+	s.Notify(lang.T("Writing flake.nix"))
 	files, err := s.Repo.Files()
 	if err != nil {
 		return "", err
@@ -128,7 +130,7 @@ func (s *Session) AddFlake(ctx context.Context) (hint string, err error) {
 	}
 	arch := map[string]string{"amd64": "x86_64-linux", "arm64": "aarch64-linux"}[runtime.GOARCH]
 	if arch == "" {
-		return "", errors.New("noa does not know this kind of processor")
+		return "", errors.New(lang.T("noa does not know this kind of processor"))
 	}
 	inputs, unknown := inputsFor(texts, now.NixosVersion)
 	hint = ""
@@ -173,7 +175,7 @@ func (s *Session) EnsureLock(ctx context.Context) error {
 
 // lock writes a new flake.lock, with nixpkgs at the given revision if it is known.
 func (s *Session) lock(ctx context.Context, revision string) error {
-	s.Notify("Looking up the sources")
+	s.Notify(lang.T("Looking up the sources"))
 	file := filepath.Join(s.Copy.Dir, s.Repo.Lock())
 	if _, err := s.Run.Run(ctx, nil, "nix", "flake", "lock", s.Repo.Flake(s.Copy.Dir)); err != nil {
 		return err
@@ -204,7 +206,7 @@ func pin(lock, metadata []byte) ([]byte, error) {
 	nodes, _ := l["nodes"].(map[string]any)
 	node, _ := nodes["nixpkgs"].(map[string]any)
 	if node == nil || m.Locked["rev"] == nil {
-		return nil, errors.New("flake.lock looks different than expected")
+		return nil, errors.New(lang.T("flake.lock looks different than expected"))
 	}
 	delete(m.Locked, "__final")
 	node["locked"] = m.Locked

@@ -2,7 +2,6 @@ package repo
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +12,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // Kind is how a configuration is kept.
@@ -66,7 +67,7 @@ func Look(path string) (*Place, error) {
 }
 
 func noConfig(path string) error {
-	return fmt.Errorf("there is no NixOS configuration in %s. If yours is somewhere else, put its folder into ~/.config/noa/config.yaml: repo: <folder>", path)
+	return errors.New(lang.F("there is no NixOS configuration in %s. If yours is somewhere else, put its folder into ~/.config/noa/config.yaml: repo: <folder>", path))
 }
 
 func open(dir string) (*git.Repository, error) {
@@ -107,7 +108,7 @@ func Candidates(dir string) (files, private []string, err error) {
 		switch {
 		case d.IsDir():
 			if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil && rel != "." {
-				return fmt.Errorf("%s is a Git repository of its own, which noa does not support yet", rel)
+				return errors.New(lang.F("%s is a Git repository of its own, which noa does not support yet", rel))
 			}
 			return nil
 		case d.Type()&os.ModeSymlink != 0:
@@ -135,7 +136,7 @@ func Candidates(dir string) (files, private []string, err error) {
 				return nil
 			}
 			if size += info.Size(); size > most {
-				return fmt.Errorf("%s contains more than %d MB, which does not look like a configuration", dir, most>>20)
+				return errors.New(lang.F("%s contains more than %d MB, which does not look like a configuration", dir, most>>20))
 			}
 		}
 		files = append(files, rel)
@@ -150,7 +151,7 @@ func Candidates(dir string) (files, private []string, err error) {
 	}
 	for _, f := range files {
 		if (&Repo{attrs: attrs}).Protected(f) {
-			return nil, nil, fmt.Errorf("%s belongs to files that Git should encrypt. noa would save it in plain text, so set up the Git repository yourself", f)
+			return nil, nil, errors.New(lang.F("%s belongs to files that Git should encrypt. noa would save it in plain text, so set up the Git repository yourself", f))
 		}
 	}
 	return files, private, nil
@@ -175,7 +176,7 @@ func (w Writer) Forget(dir string) error {
 func initialize(dir string, files []string, author *object.Signature) (err error) {
 	dot := filepath.Join(dir, ".git")
 	if _, err := os.Lstat(dot); err == nil {
-		return fmt.Errorf("%s exists already", dot)
+		return errors.New(lang.F("%s exists already", dot))
 	}
 	defer func() {
 		if err != nil {
@@ -246,7 +247,7 @@ func forget(dir string) error {
 		return err
 	}
 	if r.Root != dir || c.Message != firstMessage || c.NumParents() != 0 {
-		return errors.New("the repository is in use")
+		return errors.New(lang.T("the repository is in use"))
 	}
 	return os.RemoveAll(filepath.Join(dir, ".git"))
 }

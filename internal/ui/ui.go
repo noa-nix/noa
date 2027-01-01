@@ -307,7 +307,11 @@ func (u *UI) Key(ctx context.Context) (rune, bool) {
 		if buf[0] < ' ' || buf[0] > '~' {
 			continue // arrows and the like
 		}
-		return unicode.ToLower(rune(buf[0])), true
+		key := unicode.ToLower(rune(buf[0]))
+		if key == 'j' { // ja, which German answers show instead of y
+			key = 'y'
+		}
+		return key, true
 	}
 }
 

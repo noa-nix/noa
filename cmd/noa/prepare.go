@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/noa-nix/noa/internal/assist"
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/nix"
 	"github.com/noa-nix/noa/internal/ui"
 )
@@ -91,7 +92,7 @@ func (a *app) prepareUpdate(ctx context.Context, inputs []string) error {
 		}
 		// After a login or a sleep, the network needs a moment
 		if time.Now().After(end) {
-			a.Note("There is no internet connection, so nothing was prepared.")
+			a.Note(lang.T("There is no internet connection, so nothing was prepared."))
 			return nil
 		}
 		select {
@@ -107,10 +108,10 @@ func (a *app) prepareUpdate(ctx context.Context, inputs []string) error {
 	}
 	if moved == "" && updated == "" {
 		if len(missed) > 0 {
-			a.Note("Nothing new, but there was no answer from: " + assist.Printable(strings.Join(missed, ", ")))
+			a.Note(lang.F("Nothing new, but there was no answer from: %s", assist.Printable(strings.Join(missed, ", "))))
 			return nil
 		}
-		a.Note("There is nothing new.")
+		a.Note(lang.T("There is nothing new."))
 		return errors.Join(forgetPrepared(), publish(nil))
 	}
 	// Only searching is light work. Somebody who types the command wants it now.
@@ -149,14 +150,14 @@ func (a *app) prepareUpdate(ctx context.Context, inputs []string) error {
 	if err := a.announce(ctx, system); err != nil {
 		return err
 	}
-	a.Note("The update is ready: noa update")
+	a.Note(lang.T("The update is ready: noa update"))
 	return nil
 }
 
 // postponed ends without a failure if the computer never had time.
 func (a *app) postponed(err error) error {
 	if errors.Is(err, errBusy) {
-		a.Note(err.Error())
+		a.Note(lang.T(err.Error()))
 		return nil
 	}
 	return err
@@ -169,11 +170,11 @@ func (a *app) unfit(ctx context.Context, err error) error {
 		return ctx.Err()
 	}
 	if offline(ctx) { // says nothing about the update
-		a.Note("The internet connection was lost, so nothing was prepared.")
+		a.Note(lang.T("The internet connection was lost, so nothing was prepared."))
 		return forgetPrepared()
 	}
 	cause := assist.Cause(err)
-	a.Note("The update needs a repair, which noa update can do with you:\n" + cause)
+	a.Note(lang.F("The update needs a repair, which noa update can do with you:\n%s", cause))
 	return errors.Join(forgetPrepared(), publish(broken(a.host, cause)))
 }
 

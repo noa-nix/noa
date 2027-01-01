@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/nix"
 )
 
@@ -66,12 +67,12 @@ func Parse(file string, data []byte) *Package {
 	o, r, t := owner.FindStringSubmatch(text), repoName.FindStringSubmatch(text), tag.FindStringSubmatch(text)
 	switch {
 	case len(fetches) != 1 || !strings.HasPrefix(fetches[0], "fetchFromGitHub"):
-		p.Why = "not from GitHub releases"
+		p.Why = lang.T("not from GitHub releases")
 	case o == nil || r == nil || t == nil:
-		p.Why = "fixed to one commit"
+		p.Why = lang.T("fixed to one commit")
 	case special.MatchString(text) || len(source.FindAllString(text, -1)) != 1 ||
 		len(anyHash.FindAllString(text, -1)) != 1+len(derived.FindAllString(text, -1)):
-		p.Why = "built in an unusual way"
+		p.Why = lang.T("built in an unusual way")
 	default:
 		p.Repo, p.prefix, p.suffix = "https://github.com/"+o[1]+"/"+r[1], t[1], t[2]
 	}

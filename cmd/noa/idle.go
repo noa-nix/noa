@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // The computer counts as idle if programs used less than this part of the
@@ -19,7 +21,7 @@ const (
 	statsFile = "/proc/stat"
 )
 
-var errBusy = errors.New("The computer was busy all the time, so nothing was prepared.")
+var errBusy = errors.New(lang.N("The computer was busy all the time, so nothing was prepared."))
 
 // load reads how long all processors worked, and how much time passed on them.
 // Work that is marked as unimportant (nice) does not count.

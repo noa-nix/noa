@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // Numbers from Nix's internal-json log format (src/libutil/logging.hh).
@@ -219,9 +221,9 @@ func (t *Tracker) Snapshot() Progress {
 		case actFileTransfer:
 			p.Bytes += a.bytes
 		case actCopyPath:
-			p.Active = append(p.Active, Activity{a.name, "downloading", a.start})
+			p.Active = append(p.Active, Activity{a.name, lang.T("downloading"), a.start})
 		case actBuild:
-			p.Active = append(p.Active, Activity{a.name, "building", a.start})
+			p.Active = append(p.Active, Activity{a.name, lang.T("building"), a.start})
 		}
 	}
 	slices.SortFunc(p.Active, func(a, b Activity) int {
