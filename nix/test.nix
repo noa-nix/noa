@@ -53,7 +53,7 @@ let
             extra =
               if kind == "plain" then download "http://127.0.0.1:8765/''${secret}"
               else if kind == "hidden" then download "http://127.0.0.1:8765/x''${builtins.hashString "md5" secret}"
-              else if kind == "broken" then derivation {
+              else if kind == "broken" || kind == "fixable" then derivation {
                 name = "manual-1.0-doc";
                 system = "x86_64-linux";
                 builder = path "${bash}/bin/bash";
@@ -264,6 +264,15 @@ testers.runNixOSTest {
             # the log shows the error, once, because nothing was built again
             assert len(re.findall(r"^   FileNotFoundError: search_scorer.js", out, re.M)) == 1, out
             assert state() == before, (state(), before)
+
+        with subtest("the repair of a failed build quotes the log"):
+            out = noa("host.nix := fixable", "y", "y")
+            assert re.search(r"From the log\s+FileNotFoundError: search_scorer.js\s+The repair\s+Changed file +host.nix", out), out
+            assert "The manual could not be built" in out and "Log:" not in out, out
+            assert not re.search(r"^   To report this error", out, re.M), out
+            assert "It is active" in out, out
+            machine.succeed("grep warn /etc/marker")
+            assert "Done. It is active" in noa("host.nix := good", "y")
 
         with subtest("noa makes the plan again if the configuration changed meanwhile"):
             machine.succeed("grep good /etc/marker")

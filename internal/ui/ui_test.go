@@ -46,6 +46,15 @@ func TestBoard(t *testing.T) {
 	}
 }
 
+func TestBoardQuotesTheLog(t *testing.T) {
+	b := &Board{Log: []string{"FileNotFoundError: [Errno 2] No such file or directory: 'tools/static/search_scorer.js'"},
+		Heading: "The repair", Rows: []Row{{Name: "Changed file", Text: "packages/common.nix"}}, Note: "The manual could not be built."}
+	want := "From the log\n   FileNotFoundError: [Errno 2] No such file or\n   directory: 'tools/static/search_scorer.js'\n\nThe repair\n"
+	if out := plain(b.render(50, 40, time.Now())); !strings.HasPrefix(out, want) {
+		t.Errorf("got\n%s\nwant it to start with\n%s", out, want)
+	}
+}
+
 func TestBoardFitsTheTerminal(t *testing.T) {
 	for _, height := range []int{5, 12, 16, 18} {
 		for _, width := range []int{20, 45, 80, 300} {
