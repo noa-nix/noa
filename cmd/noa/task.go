@@ -27,6 +27,12 @@ import (
 	"github.com/noa-nix/noa/internal/ui"
 )
 
+// repair is what the AI found for a failed build.
+type repair struct {
+	log    []string // what shows why it failed
+	answer string
+}
+
 type app struct {
 	*ui.UI
 	dry     bool
@@ -40,6 +46,8 @@ type app struct {
 	agreed  bool                                // and said yes
 	fixing  bool                                // the AI repairs a failed build
 	failed  string                              // the system that did not build
+	log     []string                            // of the build that failed
+	repair  *repair                             // the next approval is for it
 	applied bool                                // a change is active
 	plain   func(context.Context) (bool, error) // does the request without AI, if noa can
 
@@ -519,8 +527,13 @@ func (a *app) think(ctx context.Context, name, message string) (string, *assist.
 	a.talk.Drafted = func(answer string, files []repo.Change) {
 		end()
 		a.asked, a.agreed, end = false, false, func() {}
+		heading, log := lang.T("What changes"), []string(nil)
+		if a.fixing && answer != "" {
+			heading = lang.T("The repair")
+			answer, log = a.explained(answer)
+		}
 		b.Do(func() {
-			b.Heading, b.Rows, b.Note = lang.T("What changes"), rows(&assist.Checked{Files: files}), answer
+			b.Heading, b.Rows, b.Note, b.Log = heading, rows(&assist.Checked{Files: files}), answer, log
 			b.Question, b.Stages = "", b.Stages[:1]
 		})
 		if answer != "" && a.Interactive && !a.dry {
@@ -612,6 +625,15 @@ func (a *app) converse(ctx context.Context, message string, fixed bool) error {
 		} else {
 			answer, checked, err = a.think(ctx, name, message)
 		}
+		var log []string
+		if a.fixing {
+			if answer, log = a.explained(answer); checked != nil && checked.Drv == a.failed {
+				checked = nil // the AI changed nothing, so it would fail again
+			}
+			if checked == nil && ctx.Err() == nil && !errors.Is(err, errDeclined) {
+				a.quote(log) // there is no approval to show it
+			}
+		}
 		if errors.Is(err, errDeclined) {
 			a.Note(lang.T("Nothing was changed."))
 			return nil
@@ -637,13 +659,12 @@ func (a *app) converse(ctx context.Context, message string, fixed bool) error {
 		if err != nil {
 			return err
 		}
-		if a.fixing && checked != nil && checked.Drv == a.failed {
-			checked = nil // the AI changed nothing, so it would fail again
-		}
-		a.fixing = false
-		if answer != "" {
+		if a.fixing && checked != nil {
+			a.repair = &repair{log: log, answer: answer}
+		} else if answer != "" {
 			a.Say(answer)
 		}
+		a.fixing = false
 		if checked == nil {
 			var ok bool
 			if message, ok = a.Ask(ctx, lang.T("Anything else? (Enter to finish)")); !ok || message == "" {
@@ -657,6 +678,7 @@ func (a *app) converse(ctx context.Context, message string, fixed bool) error {
 		}
 		if broken != nil {
 			if failures++; failures > 2 {
+				a.quote(reason(a.log, ""))
 				return fmt.Errorf(lang.T("the change could not be built: %w"), broken)
 			}
 			next = a.broken(broken)
@@ -723,6 +745,10 @@ func (a *app) review(ctx context.Context, c *assist.Checked, p *plan, r *remark)
 		a.Warn(lang.T("This changes only files of the configuration, and nothing on this computer."))
 	}
 	board := &ui.Board{Heading: lang.T("What changes"), Rows: rows(c), Most: mostRows}
+	if r := a.repair; r != nil {
+		a.repair = nil
+		board.Heading, board.Log, board.Note = lang.T("The repair"), r.log, r.answer
+	}
 	if p != nil {
 		board = p.Board
 	}
@@ -945,24 +971,76 @@ func (a *app) built(p *plan, c *assist.Checked, j *job) {
 	}
 }
 
-// failure leaves the failed build on the screen, with the end of its log.
+// failure leaves the failed build on the screen. Its log comes later, with
+// the answer of the AI, which knows the line that matters.
 func (a *app) failure(p *plan, c *assist.Checked, j *job) error {
-	a.failed = c.Drv
+	a.failed, a.log = c.Drv, nil
+	if f := j.tracker.Failures; len(f) > 0 {
+		a.log = f[0].Log
+	}
 	p.Do(func() { p.Question, p.Note = "", "" })
 	a.Keep()
-	if f := j.tracker.Failures; len(f) > 0 && len(f[0].Log) > 0 {
-		a.Raw(lang.T("\nFrom the log"))
-		for _, l := range excerpt(f[0].Log) {
-			a.Error("   " + assist.Printable(l))
-		}
-	}
 	a.Raw("")
 	go desktop.Tell(lang.F("%s: something could not be built", a.host), lang.T("noa is looking for a fix."))
 	return j.err
 }
 
+// quote shows the lines of a log.
+func (a *app) quote(log []string) {
+	if len(log) == 0 {
+		return
+	}
+	a.Raw("")
+	a.Raw(lang.T("From the log"))
+	for _, l := range log {
+		a.Error("   " + l)
+	}
+}
+
+// explained splits the answer of the AI about a failed build into the text
+// for the user and what shows the reason in the log.
+func (a *app) explained(answer string) (string, []string) {
+	text, line := cited(answer)
+	return text, reason(a.log, line)
+}
+
+// cited takes the line of the log that the AI quotes off its answer.
+func cited(answer string) (text, line string) {
+	lines := strings.Split(answer, "\n")
+	for i, l := range slices.Backward(lines) {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(l), "Log:"); ok {
+			text = strings.TrimSpace(strings.Join(slices.Delete(lines, i, i+1), "\n"))
+			return text, strings.Trim(strings.TrimSpace(rest), "`")
+		}
+	}
+	return answer, ""
+}
+
+// shortestQuote keeps a word such as "error" from matching any line.
+const shortestQuote = 12
+
+// reason picks what shows why a build failed: the line of its log that the AI
+// quotes, else what excerpt finds. The AI sees the log as Nix quotes it.
+func reason(log []string, quote string) []string {
+	if quote = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(quote), ">")); len(quote) >= shortestQuote {
+		for _, l := range slices.Backward(log) {
+			if strings.Contains(l, quote) {
+				return []string{assist.Printable(strings.TrimSpace(l))}
+			}
+		}
+	}
+	out := excerpt(log)
+	for i := range out {
+		out[i] = assist.Printable(out[i])
+	}
+	return out
+}
+
 // errorLine is how compilers and interpreters start the line with the reason.
 var errorLine = regexp.MustCompile(`^\s*(\w+(Error|Exception)|error|fatal error|Error|ERROR)\b|: (fatal )?error\b`)
+
+// marks is an empty line, or one that marks a part of the code above it.
+var marks = regexp.MustCompile(`^[\s~^]*$`)
 
 // excerpt picks the lines of a build log that show why it failed: those up to
 // the last error line, because tools add advice after it, else the last ones.
@@ -979,7 +1057,7 @@ func excerpt(log []string) []string {
 	}
 	var out []string
 	for i := end - 1; i >= 0 && len(out) < 3; i-- {
-		if strings.TrimSpace(log[i]) != "" {
+		if !marks.MatchString(log[i]) {
 			out = append(out, log[i])
 		}
 	}

@@ -4,7 +4,7 @@
 
 - noa speaks German if your locale is German, and the AI answers in the same language as the rest of the screen. The new setting `language` chooses it yourself.
 - If the AI finds no repair for a failed build, noa no longer builds the same thing again, and the AI no longer repeats what it said before.
-- After a failed build, noa shows the line of the log with the error instead of the last lines. The list of what changes stays complete after a repair, and shows versions like `3.14.11-env` as `3.14.11`.
+- After a failed build, the AI says what broke, whether your configuration or a new version is at fault, and what its repair costs you. The repair has a board of its own, with the line of the log that shows the reason instead of the last lines. The list of what changes stays complete after a repair, and shows versions like `3.14.11-env` as `3.14.11`.
 
 ## 0.8.0
 

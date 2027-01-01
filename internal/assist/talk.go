@@ -62,8 +62,12 @@ const maxRepairs = 2
 const Repair = "Repair it, then give the user the complete answer again without mentioning this"
 
 // RepairBuild asks for the repair of a build that the user saw fail, after
-// they read the earlier answer.
-const RepairBuild = "Find the reason in the log and repair it. The user saw the build fail and already read your earlier answer, so do not repeat it: say in short what you changed and what that means for them. If you cannot find a repair, say so and change nothing"
+// they read the earlier answer. noa shows the quoted line of the log.
+const RepairBuild = `Find the reason in the log and repair it. The user saw that the build failed, but not why, and already read your earlier answer, so do not repeat that. Answer like this:
+- The first line says in plain words what could not be built and why. Name the program and version that failed and, if another program caused it, that one and its version too. Say whether the cause is in the configuration or in new versions of its sources.
+- Then one point on what you changed and what the user gains or loses by it, and one on whether the change is only needed until the fault is fixed elsewhere, so that they can take it back later. If an update brought the fault, add that they can also answer no and keep their current versions for now.
+- The last line is "Log: " and then the one line of the log that shows the reason, copied exactly. noa shows it to the user as it is and takes it out of your answer.
+If you cannot find a repair, say why and change nothing, and still end with the line of the log`
 
 // Say sends a message and returns the answer. The second value is set if the
 // configuration was changed and is valid.

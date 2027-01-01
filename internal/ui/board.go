@@ -143,6 +143,7 @@ type Board struct {
 	Title    string
 	Right    func(left time.Duration) string // next to the title
 	Stages   []*Stage
+	Log      []string // lines of a log, which show why, above the table
 	Heading  string
 	Rows     []Row
 	Most     int // rows to show, 0 for all
@@ -201,6 +202,15 @@ func (b *Board) lines(width, rows int, now time.Time) []string {
 		var part []string
 		for _, s := range b.Stages {
 			part = append(part, stage(s, width, now)...)
+		}
+		parts = append(parts, part)
+	}
+	if len(b.Log) > 0 {
+		part := []string{bold + lang.T("From the log") + reset}
+		for _, l := range b.Log {
+			for _, w := range wrap(l, width-3) {
+				part = append(part, red+"   "+w+reset)
+			}
 		}
 		parts = append(parts, part)
 	}
