@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/noa-nix/noa/internal/assist"
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/repo"
 	"github.com/noa-nix/noa/internal/ui"
 )
@@ -30,15 +31,15 @@ func prepare(ctx context.Context, u *ui.UI, dir string, dry bool) (*place, error
 	if found.Kind == repo.Ready {
 		return p, tracked(found.Dir)
 	}
-	missing := "its history in Git"
-	if found.Kind == repo.NoFlake {
-		missing = "a flake"
-		if !found.InGit {
-			missing += ", and its history in Git"
-		}
-	}
 	if dry || !u.Interactive {
-		return nil, errors.New("noa needs your configuration as " + strings.Replace(missing, "its history in Git", "a Git repository", 1) + ". Start noa in a terminal without --dry-run, and it offers to set that up")
+		missing := lang.T("a Git repository")
+		if found.Kind == repo.NoFlake {
+			missing = lang.T("a flake")
+			if !found.InGit {
+				missing = lang.T("a flake, and a Git repository")
+			}
+		}
+		return nil, errors.New(lang.F("noa needs your configuration as %s. Start noa in a terminal without --dry-run, and it offers to set that up", missing))
 	}
 	if _, err := repo.NeedsRoot(found.Dir); err != nil {
 		return nil, err
@@ -50,23 +51,23 @@ func prepare(ctx context.Context, u *ui.UI, dir string, dry bool) (*place, error
 		}
 	}
 
-	text := "noa can work with your configuration after one preparation.\n\n"
+	text := lang.T("noa can work with your configuration after one preparation.\n\n")
 	if found.Kind == repo.NoFlake {
-		text += "- It gets a **flake.nix**, which records the exact versions of everything. Your version of NixOS stays the same, and noa gets installed.\n"
+		text += lang.T("- It gets a **flake.nix**, which records the exact versions of everything. Your version of NixOS stays the same, and noa gets installed.\n")
 	}
 	if !found.InGit {
-		text += "- Its folder " + found.Dir + " becomes a **Git repository**, so that every change can be taken back. Nothing leaves this computer.\n"
+		text += lang.F("- Its folder %s becomes a **Git repository**, so that every change can be taken back. Nothing leaves this computer.\n", found.Dir)
 	}
 	if found.Kind == repo.NoFlake {
-		text += "- You see the result and decide again before anything is activated.\n"
+		text += lang.T("- You see the result and decide again before anything is activated.\n")
 	}
-	text += "! Nix copies such a configuration to a place that all users of this computer can read. It must not contain passwords in plain text.\n"
+	text += lang.T("! Nix copies such a configuration to a place that all users of this computer can read. It must not contain passwords in plain text.\n")
 	if len(private) > 0 {
-		text += "! Left out, because not everybody may read them: " + strings.Join(private, ", ") + "\n"
+		text += lang.F("! Left out, because not everybody may read them: %s\n", strings.Join(private, ", "))
 	}
 	u.Say(assist.Printable(text))
-	if line, ok := u.Ask(ctx, "Set this up? [y/N]"); !ok || !yes(line) {
-		return nil, cmp.Or(ctx.Err(), errors.New("nothing was changed. noa cannot work without this"))
+	if line, ok := u.Ask(ctx, lang.T("Set this up? [y/N]")); !ok || !yes(line) {
+		return nil, cmp.Or(ctx.Err(), errors.New(lang.T("nothing was changed. noa cannot work without this")))
 	}
 	if found.InGit {
 		return p, nil
@@ -80,7 +81,7 @@ func prepare(ctx context.Context, u *ui.UI, dir string, dry bool) (*place, error
 			// Without the flake, the repository is of no use
 			if now, err := repo.Look(found.Dir); err == nil && now.Kind == repo.NoFlake {
 				if err := w.Forget(found.Dir); err != nil {
-					u.Error("The Git repository in " + found.Dir + " is still there: " + err.Error())
+					u.Error(lang.F("The Git repository in %s is still there: %s", found.Dir, err.Error()))
 				}
 			}
 		}
@@ -98,14 +99,14 @@ func tracked(dir string) error {
 	if ok, err := r.Tracks(name); err != nil || ok {
 		return err
 	}
-	return errors.New(name + " is not in the Git repository " + r.Root + " yet. Add and commit it first: git add, git commit")
+	return errors.New(lang.F("%s is not in the Git repository %s yet. Add and commit it first: git add, git commit", name, r.Root))
 }
 
 // convert turns a configuration with channels into a flake.
 func (a *app) convert(ctx context.Context, p *place, request string) error {
 	a.title = "use a flake instead of channels"
-	s := &ui.Stage{Name: "Preparing"}
-	s.Start("Looking at your configuration")
+	s := &ui.Stage{Name: lang.T("Preparing")}
+	s.Start(lang.T("Looking at your configuration"))
 	b := &ui.Board{Stages: []*ui.Stage{s}}
 	a.follow(b, s)
 	a.Show(b)
@@ -122,10 +123,10 @@ func (a *app) convert(ctx context.Context, p *place, request string) error {
 		return err
 	}
 	if problem != nil {
-		a.Note("Some parts have to be adapted to the flake.")
+		a.Note(lang.T("Some parts have to be adapted to the flake."))
 		err = a.converse(ctx, a.talk.Problem(hint+". The configuration is not valid yet. "+assist.Repair, problem), false)
 	} else {
-		a.Say("Your configuration works as a flake, and nothing in it had to change.")
+		a.Say(lang.T("Your configuration works as a flake, and nothing in it had to change."))
 		err = a.converse(ctx, "", true)
 	}
 	if err != nil {
@@ -133,9 +134,9 @@ func (a *app) convert(ctx context.Context, p *place, request string) error {
 	}
 	if now, err := repo.Look(p.Dir); err == nil && now.Kind == repo.Ready && request != "" {
 		if a.session.UpdatesItself(ctx) {
-			a.Warn("The automatic updates of NixOS do not work with a flake like this. Use noa update instead.")
+			a.Warn(lang.T("The automatic updates of NixOS do not work with a flake like this. Use noa update instead."))
 		}
-		a.Note("noa is ready. Now ask again: noa " + request)
+		a.Note(lang.F("noa is ready. Now ask again: noa %s", request))
 	}
 	return nil
 }
@@ -143,7 +144,7 @@ func (a *app) convert(ctx context.Context, p *place, request string) error {
 // carryOutOrder runs as root: it saves what the user approved, and nothing else.
 func carryOutOrder() error {
 	if os.Geteuid() != 0 {
-		return errors.New("this command is only for noa itself")
+		return errors.New(lang.T("this command is only for noa itself"))
 	}
 	order, err := io.ReadAll(os.Stdin)
 	if err != nil {

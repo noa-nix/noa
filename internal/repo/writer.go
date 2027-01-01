@@ -17,6 +17,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"golang.org/x/sys/unix"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // Writer changes a repository, which may belong to root. noa itself never runs
@@ -71,7 +73,7 @@ func NeedsRoot(dir string) (bool, error) {
 		return false, nil
 	}
 	if !rootOwns(dir) {
-		return false, fmt.Errorf("you may not change %s, which belongs to another user", dir)
+		return false, errors.New(lang.F("you may not change %s, which belongs to another user", dir))
 	}
 	return true, nil
 }
@@ -85,7 +87,7 @@ func (w Writer) do(o *order) (*saved, error) {
 		return o.carryOut()
 	}
 	if w.AsRoot == nil {
-		return nil, fmt.Errorf("only root may change %s", o.Root)
+		return nil, errors.New(lang.F("only root may change %s", o.Root))
 	}
 	data, err := json.Marshal(o)
 	if err != nil {
@@ -100,7 +102,7 @@ func (w Writer) do(o *order) (*saved, error) {
 	}
 	var res *saved
 	if err := json.Unmarshal(out, &res); err != nil {
-		return nil, fmt.Errorf("unclear answer while saving: %w", err)
+		return nil, fmt.Errorf(lang.T("unclear answer while saving: %w"), err)
 	}
 	return res, nil
 }
@@ -113,7 +115,7 @@ func Execute(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	if !filepath.IsAbs(o.Root) || !rootOwns(o.Root) {
-		return nil, fmt.Errorf("%s does not belong to root", o.Root)
+		return nil, errors.New(lang.F("%s does not belong to root", o.Root))
 	}
 	syscall.Umask(0o022)
 	res, err := o.carryOut()
@@ -190,13 +192,13 @@ func (r *Repo) pushed(head plumbing.Hash) error {
 // inside makes sure that a path does not lead out of root, not by a link either.
 func inside(root, path string) error {
 	if !filepath.IsLocal(path) || path == ".git" || strings.HasPrefix(path, ".git/") {
-		return fmt.Errorf("%s is not part of the configuration", path)
+		return errors.New(lang.F("%s is not part of the configuration", path))
 	}
 	p := root
 	for part := range strings.SplitSeq(path, "/") {
 		p = filepath.Join(p, part)
 		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s is a link", path)
+			return errors.New(lang.F("%s is a link", path))
 		}
 	}
 	return nil

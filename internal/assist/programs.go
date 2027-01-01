@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // Program is a package that the user can install.
@@ -33,7 +35,7 @@ func (s *Session) FindPrograms(ctx context.Context, words string, limit int) (fo
 }
 
 func (s *Session) searchPackages(ctx context.Context, a map[string]string) (string, error) {
-	s.Notify("Searching programs: " + a["query"])
+	s.Notify(lang.F("Searching programs: %s", a["query"]))
 	all, err := s.packages(ctx)
 	if err != nil {
 		return "", err

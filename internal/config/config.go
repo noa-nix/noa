@@ -14,6 +14,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/noa-nix/noa/internal/agent"
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // Provider is an AI service. The order in the file is the fallback order.
@@ -39,6 +40,9 @@ type Config struct {
 
 	// Pushes the commits once the new system is active.
 	Push bool `yaml:"push"`
+
+	// What noa speaks: en or de. Empty means the one of the locale.
+	Language string `yaml:"language"`
 
 	Instructions string   `yaml:"-"`
 	CommandDirs  []string `yaml:"-"`
@@ -78,7 +82,7 @@ func Load(dirs []string) (*Config, error) {
 		}
 		for name, on := range map[string]bool{"use-gh-login": c.UseGHLogin, "push": c.Push} {
 			if on && d == systemDir {
-				return nil, fmt.Errorf("%s: %s is up to each user, so it only works in ~/.config/noa/config.yaml", file, name)
+				return nil, errors.New(lang.F("%s: %s is up to each user, so it only works in ~/.config/noa/config.yaml", file, name))
 			}
 		}
 		text, err := os.ReadFile(filepath.Join(d, "instructions.md"))
@@ -122,13 +126,13 @@ func (c *Config) Agents(level string) ([]agent.Provider, error) {
 			out = append(out, agent.Codex{Model: model, Effort: codexEfforts[level]})
 		case "chat":
 			if p.Name == "" || p.URL == "" || model == "" {
-				return nil, errors.New("a chat provider needs name, url and models.normal")
+				return nil, errors.New(lang.T("a chat provider needs name, url and models.normal"))
 			}
 			var key string
 			if p.Key != "" {
 				data, err := os.ReadFile(p.Key)
 				if err != nil {
-					return nil, fmt.Errorf("key of %s: %w", p.Name, err)
+					return nil, fmt.Errorf(lang.T("key of %s: %w"), p.Name, err)
 				}
 				key = strings.TrimSpace(string(data))
 			}
@@ -139,7 +143,7 @@ func (c *Config) Agents(level string) ([]agent.Provider, error) {
 			}
 			out = append(out, agent.Chat{Label: p.Name, URL: p.URL, Model: model, Key: key, Costs: paid})
 		default:
-			return nil, fmt.Errorf("unknown provider kind %q (known: claude, codex, chat)", p.Kind)
+			return nil, errors.New(lang.F("unknown provider kind %q (known: claude, codex, chat)", p.Kind))
 		}
 	}
 	return out, nil

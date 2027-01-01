@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/ui"
 )
 
@@ -51,7 +52,7 @@ func untilPowered(ctx context.Context, u *ui.UI, dir string) error {
 		if err := errors.Join(os.MkdirAll(stateDir(), 0o700), os.WriteFile(owedFile(), nil, 0o600)); err != nil {
 			return err
 		}
-		u.Note("The computer runs on battery, so this waits until it is plugged in.")
+		u.Note(lang.T("The computer runs on battery, so this waits until it is plugged in."))
 	}
 	for onBattery(dir) {
 		select {

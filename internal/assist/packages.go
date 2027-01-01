@@ -15,6 +15,7 @@ import (
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/storage/memory"
 
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/nix"
 	"github.com/noa-nix/noa/internal/release"
 )
@@ -77,7 +78,7 @@ func (s *Session) FindPackages(ctx context.Context) ([]*Own, error) {
 		}
 		tags, err := s.Tags(ctx, o.Repo)
 		if err != nil {
-			o.Why, o.Unanswered = "no answer from GitHub", true
+			o.Why, o.Unanswered = lang.T("no answer from GitHub"), true
 			return
 		}
 		o.New = o.Newest(tags)
@@ -134,12 +135,12 @@ func (s *Session) UpdatePackages(ctx context.Context, all []*Own, t func(*Own) *
 		}
 		return strings.Join(out, ", ")
 	}
-	s.Notify("Fetching " + what(all))
+	s.Notify(lang.F("Fetching %s", what(all)))
 	each(all, func(o *Own) {
 		out, err := s.Run.Run(ctx, nil, "nix", "store", "prefetch-file", "--unpack", "--json", o.Archive(o.New))
 		var got struct{ Hash string }
 		if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.Hash == "" {
-			o.Failed = "its sources could not be downloaded"
+			o.Failed = lang.T("its sources could not be downloaded")
 			return
 		}
 		mu.Lock()
@@ -171,21 +172,21 @@ func (s *Session) UpdatePackages(ctx context.Context, all []*Own, t func(*Own) *
 		if len(left()) == 0 {
 			return ctx.Err()
 		}
-		s.Notify("Fitting in " + what(left()))
+		s.Notify(lang.F("Fitting in %s", what(left())))
 		drvs, err := s.derivations(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err != nil {
 			for _, o := range left() {
-				o.Failed = "the configuration does not work with it"
+				o.Failed = lang.T("the configuration does not work with it")
 			}
 			return nil
 		}
 		if round == 0 {
-			s.Notify("Fetching what they need")
+			s.Notify(lang.T("Fetching what they need"))
 		} else {
-			s.Notify("Building " + what(left()))
+			s.Notify(lang.F("Building %s", what(left())))
 		}
 		each(left(), func(o *Own) {
 			var mine []string
@@ -205,7 +206,7 @@ func (s *Session) UpdatePackages(ctx context.Context, all []*Own, t func(*Own) *
 			_, err := s.logged(ctx, tracker, append([]string{"build", "--no-link", "--keep-going"}, mine...)...)
 			if round == 1 {
 				if o.Updated = err == nil; err != nil {
-					o.Failed = "it could not be built"
+					o.Failed = lang.T("it could not be built")
 				}
 				return
 			}
@@ -219,7 +220,7 @@ func (s *Session) UpdatePackages(ctx context.Context, all []*Own, t func(*Own) *
 			}
 			for _, fake := range o.fakes {
 				if strings.Contains(text, fake) {
-					o.Failed = "its dependencies could not be downloaded"
+					o.Failed = lang.T("its dependencies could not be downloaded")
 					return
 				}
 			}

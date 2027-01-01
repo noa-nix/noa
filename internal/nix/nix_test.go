@@ -16,6 +16,7 @@ func TestSplitName(t *testing.T) {
 	for in, want := range map[string][2]string{
 		"kargo-1.12.10":                {"kargo", "1.12.10"},
 		"openvpn3-indicator-1.1.0":     {"openvpn3-indicator", "1.1.0"},
+		"python3-3.14.11-env":          {"python3", "3.14.11"}, // python3.withPackages
 		"curl-8.24.0-bin":              {"curl", "8.24.0"},
 		"linux-firmware-20261224-zstd": {"linux-firmware", "20261224"},
 		"python3.14-requests-2.3":      {"python3.14-requests", "2.3"},

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/proc"
 )
 
@@ -119,14 +120,14 @@ func codexEnv(env []string, token string) []string {
 func (c Codex) Answer(ctx context.Context, r Request) (string, error) {
 	bin, err := exec.LookPath("codex")
 	if err != nil {
-		return "", errors.New("Codex is not installed")
+		return "", errors.New(lang.T("Codex is not installed"))
 	}
 	if bin, err = filepath.EvalSymlinks(bin); err != nil {
 		return "", err
 	}
 	bwrap, err := exec.LookPath("bwrap")
 	if err != nil {
-		return "", errors.New("bubblewrap (bwrap) is missing, and noa does not run Codex without it")
+		return "", errors.New(lang.T("bubblewrap (bwrap) is missing, and noa does not run Codex without it"))
 	}
 	home := os.Getenv("CODEX_HOME")
 	if home == "" {
@@ -137,12 +138,12 @@ func (c Codex) Answer(ctx context.Context, r Request) (string, error) {
 		home = filepath.Join(user, ".codex")
 	}
 	if _, err := os.Stat(filepath.Join(home, "auth.json")); err != nil {
-		return "", errors.New("Codex is not signed in; run: codex login")
+		return "", errors.New(lang.T("Codex is not signed in; run: codex login"))
 	}
 	// The whole store would contain copies of the configuration
 	paths, err := exec.CommandContext(ctx, "nix-store", "-qR", bin).Output()
 	if err != nil {
-		return "", errors.New("noa can only use a Codex that was installed with Nix")
+		return "", errors.New(lang.T("noa can only use a Codex that was installed with Nix"))
 	}
 
 	srv, err := serveTools(r.Tools)
@@ -178,7 +179,7 @@ func (c Codex) Answer(ctx context.Context, r Request) (string, error) {
 
 	if out, errs, err := run("", "login", "status"); err != nil || !strings.Contains(out+errs, "ChatGPT") {
 		if err == nil {
-			return "", errors.New("Codex is signed in with an API key, which costs money for each request; sign in with ChatGPT instead")
+			return "", errors.New(lang.T("Codex is signed in with an API key, which costs money for each request; sign in with ChatGPT instead"))
 		}
 		return "", errors.New(cmp.Or(firstLine(out), firstLine(errs), err.Error()))
 	}
@@ -226,5 +227,5 @@ func parseCodex(stdout, stderr string, runErr error) (string, error) {
 		return answer, nil
 	}
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
-	return "", errors.New(cmp.Or(firstLine(failure), lines[len(lines)-1], "Codex stopped without an answer"))
+	return "", errors.New(cmp.Or(firstLine(failure), lines[len(lines)-1], lang.T("Codex stopped without an answer")))
 }

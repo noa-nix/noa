@@ -4,13 +4,13 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/nix"
 )
 
@@ -161,7 +161,7 @@ func (s *Session) Exact(ctx context.Context, words []string) ([]Program, error) 
 			i = slices.IndexFunc(all, func(p pkg) bool { return strings.EqualFold(p.Attr, w) })
 		}
 		if i < 0 {
-			text := fmt.Sprintf("There is no program with the exact name %q.", w)
+			text := lang.F("There is no program with the exact name %q.", w)
 			var near []string
 			for _, p := range fitting(all, 5, w) {
 				near = append(near, p.Attr)
@@ -172,7 +172,7 @@ func (s *Session) Exact(ctx context.Context, words []string) ([]Program, error) 
 				}
 			}
 			if len(near) > 0 {
-				text += " Did you mean one of these? " + strings.Join(near, ", ")
+				text += lang.F(" Did you mean one of these? %s", strings.Join(near, ", "))
 			}
 			return nil, errors.New(Printable(text))
 		}

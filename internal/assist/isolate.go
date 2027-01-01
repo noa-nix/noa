@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/nix"
 	"github.com/noa-nix/noa/internal/repo"
 )
@@ -28,7 +29,7 @@ var lookupSockets = []string{"/run/nscd", "/run/systemd/resolve", "/run/dbus", "
 func isolated(args ...string) ([]string, error) {
 	bin, err := exec.LookPath("bwrap")
 	if err != nil {
-		return nil, errors.New("bubblewrap (bwrap) is missing; without it noa cannot safely check what the AI wrote")
+		return nil, errors.New(lang.T("bubblewrap (bwrap) is missing; without it noa cannot safely check what the AI wrote"))
 	}
 	out := []string{bin, "--dev-bind", "/", "/", "--unshare-net", "--die-with-parent"}
 	for _, d := range lookupSockets {
@@ -124,7 +125,7 @@ func (s *Session) directDownloads(drvs []string) ([]string, error) {
 		}
 		for _, w := range s.secrets {
 			if strings.Contains(text, w) {
-				return nil, fmt.Errorf("the download %s contains text from an encrypted file, which is not allowed", nix.Name(d))
+				return nil, errors.New(lang.F("the download %s contains text from an encrypted file, which is not allowed", nix.Name(d)))
 			}
 		}
 		found := address.FindAllStringSubmatch(text, -1)

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // reports are fixed commands that only read. Process arguments are left out
@@ -19,15 +21,15 @@ var reports = map[string]struct {
 	what string
 	cmds [][]string
 }{
-	"failed-services": {"Looking for failed services", [][]string{
+	"failed-services": {lang.N("Looking for failed services"), [][]string{
 		{"systemctl", "--failed", "--no-pager", "--plain"}, {"systemctl", "--user", "--failed", "--no-pager", "--plain"}}},
-	"processes": {"Looking at running programs", [][]string{{"top", "-b", "-n", "2", "-d", "1", "-w", "120", "-o", "%CPU"}}},
-	"disks":     {"Looking at the disks", [][]string{{"df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "efivarfs"}, {"lsblk", "-o", "NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS,MODEL"}}},
-	"memory":    {"Looking at the memory", [][]string{{"free", "-h"}}},
-	"errors":    {"Reading recent errors", [][]string{{"journalctl", "-b", "-p", "err", "-n", "80", "--no-pager", "-o", "short-iso", "--no-hostname"}}},
-	"hardware":  {"Looking at the hardware", nil},
-	"sensors":   {"Reading temperatures and fans", nil},
-	"restart":   {"Checking whether a restart is due", nil},
+	"processes": {lang.N("Looking at running programs"), [][]string{{"top", "-b", "-n", "2", "-d", "1", "-w", "120", "-o", "%CPU"}}},
+	"disks":     {lang.N("Looking at the disks"), [][]string{{"df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "efivarfs"}, {"lsblk", "-o", "NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS,MODEL"}}},
+	"memory":    {lang.N("Looking at the memory"), [][]string{{"free", "-h"}}},
+	"errors":    {lang.N("Reading recent errors"), [][]string{{"journalctl", "-b", "-p", "err", "-n", "80", "--no-pager", "-o", "short-iso", "--no-hostname"}}},
+	"hardware":  {lang.N("Looking at the hardware"), nil},
+	"sensors":   {lang.N("Reading temperatures and fans"), nil},
+	"restart":   {lang.N("Checking whether a restart is due"), nil},
 }
 
 func topics() []string { return slices.Sorted(maps.Keys(reports)) }
@@ -37,7 +39,7 @@ func (s *Session) report(ctx context.Context, a map[string]string) (string, erro
 	if !ok {
 		return "", fmt.Errorf("topic must be one of: %s", strings.Join(topics(), ", "))
 	}
-	s.Notify(r.what)
+	s.Notify(lang.T(r.what))
 	switch a["topic"] {
 	case "hardware":
 		return hardware(), nil
@@ -81,7 +83,7 @@ func (s *Session) readLog(ctx context.Context, a map[string]string) (string, err
 	if !unitName.MatchString(unit) {
 		return "", errors.New("that is not the name of a service")
 	}
-	s.Notify("Reading the log of " + unit)
+	s.Notify(lang.F("Reading the log of %s", unit))
 	flag := "--unit="
 	if user {
 		flag = "--user-unit="

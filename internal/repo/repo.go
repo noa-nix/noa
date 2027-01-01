@@ -26,6 +26,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/storage/filesystem"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // Repo is the user's configuration repository.
@@ -40,7 +42,7 @@ type Repo struct {
 func Open(dir string) (*Repo, error) {
 	g, err := open(dir)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not a Git repository: %w", dir, err)
+		return nil, fmt.Errorf(lang.T("%s is not a Git repository: %w"), dir, err)
 	}
 	tree, err := g.Worktree()
 	if err != nil {
@@ -64,7 +66,7 @@ func Open(dir string) (*Repo, error) {
 func attributes(root string) (gitattributes.Matcher, error) {
 	patterns, err := gitattributes.ReadPatterns(osfs.New(root), nil)
 	if err != nil {
-		return nil, fmt.Errorf("reading .gitattributes: %w", err)
+		return nil, fmt.Errorf(lang.T("reading .gitattributes: %w"), err)
 	}
 	return gitattributes.NewMatcher(patterns), nil
 }
@@ -187,7 +189,7 @@ func (r *Repo) Files() ([]string, error) {
 	var out []string
 	for _, e := range idx.Entries {
 		if e.Mode == filemode.Submodule {
-			return nil, fmt.Errorf("%s is a Git submodule, which noa does not support yet", e.Name)
+			return nil, errors.New(lang.F("%s is a Git submodule, which noa does not support yet", e.Name))
 		}
 		out = append(out, e.Name)
 	}
@@ -210,7 +212,7 @@ func (r *Repo) Copy(dir string) (*Copy, error) {
 	}
 	head, err := r.git.Head()
 	if err != nil {
-		return nil, fmt.Errorf("the repository has no commit yet: %w", err)
+		return nil, fmt.Errorf(lang.T("the repository has no commit yet: %w"), err)
 	}
 	c := &Copy{Dir: dir, repo: r, head: head.Hash(), sums: map[string][32]byte{}}
 	for _, f := range files {
@@ -307,13 +309,13 @@ type Uncommitted struct{ Root, Path string }
 
 func (u *Uncommitted) Error() string {
 	name, in := quoted(u.Path), "git -C "+quoted(u.Root)+" "
-	return u.Path + ` has changes that are not committed in Git, and noa would have to change the same file. It leaves the file alone, so that your changes and those of noa do not get mixed up.
+	return lang.F(`%s has changes that are not committed in Git, and noa would have to change the same file. It leaves the file alone, so that your changes and those of noa do not get mixed up.
 
 To see your changes:
-   ` + in + "diff HEAD -- " + name + `
+   %s
 To keep them, commit them and repeat your request:
-   ` + in + "add -- " + name + `
-   ` + in + `commit -m "Describe your change" -- ` + name
+   %s
+   %s`, u.Path, in+"diff HEAD -- "+name, in+"add -- "+name, in+`commit -m "Describe your change" -- `+name)
 }
 
 // quoted writes a path for the shell, plainly if possible.
@@ -433,7 +435,7 @@ func (c *Copy) Commit(w Writer, changes []Change, message string) (*Commit, erro
 func (c *Copy) commit(changes []Change, message string, author *object.Signature) (*saved, error) {
 	r := c.repo
 	if _, err := os.Stat(filepath.Join(r.Root, ".git", "index.lock")); err == nil {
-		return nil, errors.New("another Git command is running in the repository")
+		return nil, errors.New(lang.T("another Git command is running in the repository"))
 	}
 	if err := c.unchanged(); err != nil {
 		return nil, err
@@ -443,7 +445,7 @@ func (c *Copy) commit(changes []Change, message string, author *object.Signature
 		return nil, err
 	}
 	if !head.Name().IsBranch() {
-		return nil, errors.New("the repository is not on a branch")
+		return nil, errors.New(lang.T("the repository is not on a branch"))
 	}
 	parent, err := r.git.CommitObject(head.Hash())
 	if err != nil {
@@ -451,7 +453,7 @@ func (c *Copy) commit(changes []Change, message string, author *object.Signature
 	}
 	for _, ch := range changes {
 		if r.Protected(ch.Path) {
-			return nil, fmt.Errorf("%s is encrypted in Git, noa does not change it", ch.Path)
+			return nil, errors.New(lang.F("%s is encrypted in Git, noa does not change it", ch.Path))
 		}
 		if err := r.committed(parent, ch.Path, sha256.Sum256(ch.Before), ch.Before != nil); err != nil {
 			return nil, err
@@ -536,13 +538,13 @@ func (r *Repo) Revert(hashes []string) ([]Change, error) {
 	for _, h := range hashes {
 		c, err := r.git.CommitObject(plumbing.NewHash(h))
 		if err != nil {
-			return nil, fmt.Errorf("commit %.7s is gone", h)
+			return nil, errors.New(lang.F("commit %.7s is gone", h))
 		}
 		if in, err := c.IsAncestor(head); err != nil || !in {
-			return nil, fmt.Errorf("commit %.7s is not part of the current branch", h)
+			return nil, errors.New(lang.F("commit %.7s is not part of the current branch", h))
 		}
 		if c.NumParents() != 1 {
-			return nil, fmt.Errorf("commit %.7s has no single predecessor", h)
+			return nil, errors.New(lang.F("commit %.7s has no single predecessor", h))
 		}
 		parent, err := c.Parent(0)
 		if err != nil {
@@ -570,7 +572,7 @@ func (r *Repo) Revert(hashes []string) ([]Change, error) {
 		}
 		for p := range paths {
 			if r.Protected(p) {
-				return nil, fmt.Errorf("%s is encrypted", p)
+				return nil, errors.New(lang.F("%s is encrypted", p))
 			}
 			if _, ok := now[p]; !ok {
 				if now[p], err = content(head, p); err != nil {
@@ -582,7 +584,7 @@ func (r *Repo) Revert(hashes []string) ([]Change, error) {
 				return nil, err
 			}
 			if !same(now[p], then) {
-				return nil, fmt.Errorf("%s was changed again since", p)
+				return nil, errors.New(lang.F("%s was changed again since", p))
 			}
 			if now[p], err = content(parent, p); err != nil {
 				return nil, err

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // InputChange is a flake input that points somewhere else after an update.
@@ -20,13 +22,13 @@ func (c InputChange) String() string {
 	d := c.To.Sub(c.From)
 	switch days := int(d.Round(24*time.Hour).Hours() / 24); {
 	case days == 1:
-		return c.Name + " +1 day"
+		return lang.F("%s +1 day", c.Name)
 	case days > 1:
-		return fmt.Sprintf("%s +%d days", c.Name, days)
+		return lang.F("%s +%d days", c.Name, days)
 	case d > 0:
-		return fmt.Sprintf("%s +%d h", c.Name, max(1, int(d.Hours())))
+		return lang.F("%s +%d h", c.Name, max(1, int(d.Hours())))
 	}
-	return c.Name + " changed"
+	return lang.F("%s changed", c.Name)
 }
 
 // Source is a flake input and the date of the version in use.
@@ -42,14 +44,14 @@ func (s Source) Age(now time.Time) string {
 		y, m, d := t.Local().Date()
 		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 	}
-	ago := "today"
+	ago := lang.T("today")
 	switch days := int(day(now).Sub(day(s.At)).Hours() / 24); {
 	case days == 1:
-		ago = "yesterday"
+		ago = lang.T("yesterday")
 	case days > 1:
-		ago = fmt.Sprintf("%d days ago", days)
+		ago = lang.F("%d days ago", days)
 	}
-	return "from " + s.At.Local().Format("2 Jan 2006") + ", " + ago
+	return lang.F("from %s, %s", s.At.Local().Format(lang.T("2 Jan 2006")), ago)
 }
 
 // Sources lists the direct inputs by name, or only the given ones.

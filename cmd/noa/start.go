@@ -16,6 +16,7 @@ import (
 	"github.com/noa-nix/noa/internal/assist"
 	"github.com/noa-nix/noa/internal/command"
 	"github.com/noa-nix/noa/internal/config"
+	"github.com/noa-nix/noa/internal/lang"
 	"github.com/noa-nix/noa/internal/nix"
 	"github.com/noa-nix/noa/internal/repo"
 	"github.com/noa-nix/noa/internal/ui"
@@ -33,11 +34,11 @@ func (w waiting) String() string {
 	const most = 3
 	news := slices.Clone(w.News)
 	if len(news) > most {
-		news = append(news[:most:most], fmt.Sprintf("%d more", len(w.News)-most))
+		news = append(news[:most:most], lang.F("%d more", len(w.News)-most))
 	}
-	text := cmp.Or(strings.Join(news, ", "), "none")
+	text := cmp.Or(strings.Join(news, ", "), lang.T("none"))
 	if len(w.Held) > 0 {
-		text += " (held back by a note: " + strings.Join(w.Held, ", ") + ")"
+		text = lang.F("%s (held back by a note: %s)", text, strings.Join(w.Held, ", "))
 	}
 	return assist.Printable(text)
 }
@@ -129,21 +130,21 @@ func saved(root string) (text string, fine bool) {
 	if err != nil {
 		return err.Error(), false
 	}
-	plural := func(n int, what string) string {
-		if n == 1 {
-			return "1 " + what
-		}
-		return fmt.Sprintf("%d %ss", n, what)
-	}
 	var out []string
-	if n := len(changed); n > 0 {
-		out = append(out, plural(n, "file")+" with changes that are not committed")
+	switch n := len(changed); {
+	case n == 1:
+		out = append(out, lang.T("1 file with changes that are not committed"))
+	case n > 1:
+		out = append(out, lang.F("%d files with changes that are not committed", n))
 	}
-	if ahead > 0 {
-		out = append(out, plural(ahead, "commit")+" not pushed")
+	switch {
+	case ahead == 1:
+		out = append(out, lang.T("1 commit not pushed"))
+	case ahead > 1:
+		out = append(out, lang.F("%d commits not pushed", ahead))
 	}
 	if len(out) == 0 {
-		return "everything is saved", true
+		return lang.T("everything is saved"), true
 	}
 	return strings.Join(out, ", "), false
 }
@@ -156,26 +157,26 @@ func overview(ctx context.Context, u *ui.UI, cfg *config.Config, commands map[st
 	defer wg.Wait()
 	defer stop()
 
-	updates, restart := &ui.Stage{Name: "Updates", Quiet: true}, &ui.Stage{Name: "Restart", Quiet: true}
-	services, config := &ui.Stage{Name: "Services", Quiet: true}, &ui.Stage{Name: "Configuration", Quiet: true}
-	system := &ui.Stage{Name: "System", Quiet: true}
-	updates.Start("looking")
-	services.Start("looking")
+	updates, restart := &ui.Stage{Name: lang.T("Updates"), Quiet: true}, &ui.Stage{Name: lang.T("Restart"), Quiet: true}
+	services, config := &ui.Stage{Name: lang.T("Services"), Quiet: true}, &ui.Stage{Name: lang.T("Configuration"), Quiet: true}
+	system := &ui.Stage{Name: lang.T("System"), Quiet: true}
+	updates.Start(lang.T("looking"))
+	services.Start(lang.T("looking"))
 
-	system.End(ui.Done, "unknown")
+	system.End(ui.Done, lang.T("unknown"))
 	if all, err := nix.Generations(nix.Profile); err == nil {
 		path, _ := filepath.EvalSymlinks(running)
 		if now := at(all, path); now >= 0 {
-			system.End(ui.Done, fmt.Sprintf("number %d, since %s", all[now].Number, day(all[now].Time, time.Now())))
+			system.End(ui.Done, lang.F("number %d, since %s", all[now].Number, day(all[now].Time, time.Now())))
 		}
 	}
 	if parts := assist.RestartFor(); len(parts) > 0 {
-		restart.End(ui.Notice, "when it suits you, for a newer "+strings.Join(parts, " and "))
+		restart.End(ui.Notice, lang.F("when it suits you, for a newer %s", strings.Join(parts, lang.T(" and "))))
 	} else {
-		restart.End(ui.Done, "not needed")
+		restart.End(ui.Done, lang.T("not needed"))
 	}
 	if place, err := repo.Look(cfg.Repo); err == nil && place.Kind != repo.Ready {
-		config.End(ui.Notice, "noa has to set up something first, and asks at your first request")
+		config.End(ui.Notice, lang.T("noa has to set up something first, and asks at your first request"))
 	} else if text, fine := saved(cfg.Repo); fine {
 		config.End(ui.Done, text)
 	} else {
@@ -187,7 +188,7 @@ func overview(ctx context.Context, u *ui.UI, cfg *config.Config, commands map[st
 	kernel, _ := os.ReadFile("/proc/sys/kernel/osrelease")
 	about := "NixOS " + strings.Join(parts[:min(2, len(parts))], ".") + ", Linux " + strings.TrimSpace(string(kernel))
 	b := &ui.Board{Title: cfg.Host, Right: func(time.Duration) string { return about },
-		Stages: []*ui.Stage{updates, restart, services, config, system}, Heading: "Commands"}
+		Stages: []*ui.Stage{updates, restart, services, config, system}, Heading: lang.T("Commands")}
 	for _, c := range append(command.Sorted(commands), command.Fixed...) {
 		b.Rows = append(b.Rows, ui.Row{Name: c.Usage(), Text: c.Description})
 	}
@@ -202,19 +203,19 @@ func overview(ctx context.Context, u *ui.UI, cfg *config.Config, commands map[st
 		names, err := failedServices(ctx)
 		switch {
 		case len(names) > 0:
-			return ui.Failed, "not running: " + strings.Join(names, ", ")
+			return ui.Failed, lang.F("not running: %s", strings.Join(names, ", "))
 		case err != nil:
-			return ui.Notice, "could not be checked"
+			return ui.Notice, lang.T("could not be checked")
 		}
-		return ui.Done, "all fine"
+		return ui.Done, lang.T("all fine")
 	})
 	look(updates, func() (ui.State, string) {
 		w, complete, err := search(ctx, cfg, cache)
 		switch {
 		case err != nil:
-			return ui.Notice, "could not be checked"
+			return ui.Notice, lang.T("could not be checked")
 		case !complete:
-			return ui.Notice, w.String() + ", but not everything could be checked"
+			return ui.Notice, lang.F("%s, but not everything could be checked", w.String())
 		case len(w.News) > 0:
 			return ui.Notice, w.String()
 		}
@@ -226,11 +227,11 @@ func overview(ctx context.Context, u *ui.UI, cfg *config.Config, commands map[st
 		u.Keep()
 		return "", false
 	}
-	b.Prompt = "What can I do for you? In your own words, or a command (Enter to leave)"
+	b.Prompt = lang.T("What can I do for you? In your own words, or a command (Enter to leave)")
 	u.Show(b)
 	line, ok := u.Line(ctx)
 	b.Do(func() { b.Prompt, b.Rows = "", nil })
-	u.Abort(ui.Waiting, "skipped")
+	u.Abort(ui.Waiting, lang.T("skipped"))
 	return line, ok && line != ""
 }
 

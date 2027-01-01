@@ -11,6 +11,7 @@ import (
 	"github.com/noa-nix/noa/internal/agent"
 	"github.com/noa-nix/noa/internal/assist"
 	"github.com/noa-nix/noa/internal/command"
+	"github.com/noa-nix/noa/internal/lang"
 )
 
 // conversation is what noa keeps of the last one, for "noa continue".
@@ -28,11 +29,11 @@ func conversationFile() string { return filepath.Join(stateDir(), "conversation.
 func lastConversation() (*conversation, error) {
 	data, err := os.ReadFile(conversationFile())
 	if err != nil {
-		return nil, errors.New("there is no conversation to continue yet")
+		return nil, errors.New(lang.T("there is no conversation to continue yet"))
 	}
 	c := &conversation{}
 	if err := json.Unmarshal(data, c); err != nil || len(c.History) == 0 {
-		return nil, errors.New("the last conversation cannot be read any more")
+		return nil, errors.New(lang.T("the last conversation cannot be read any more"))
 	}
 	return c, nil
 }
@@ -69,16 +70,16 @@ func recent(all []agent.Message) []agent.Message {
 // the AI, or nothing if the user has none.
 func (a *app) resume(ctx context.Context, c *conversation, message string) (string, error) {
 	when := day(c.At, time.Now())
-	a.Note("Continuing: " + assist.Printable(c.Title) + ", " + when)
+	a.Note(lang.F("Continuing: %s, %s", assist.Printable(c.Title), when))
 	if message == "" {
 		if !a.Interactive {
-			return "", errors.New("say how to go on: noa continue \"...\"")
+			return "", errors.New(lang.T("say how to go on: noa continue \"...\""))
 		}
 		if last := c.History[len(c.History)-1]; !last.User {
 			a.Say(assist.Printable(last.Text))
 		}
 		var ok bool
-		if message, ok = a.Ask(ctx, "What do you want to know or change?"); !ok || message == "" {
+		if message, ok = a.Ask(ctx, lang.T("What do you want to know or change?")); !ok || message == "" {
 			return "", ctx.Err()
 		}
 		a.title = message
