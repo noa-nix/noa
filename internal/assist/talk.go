@@ -51,6 +51,10 @@ type Talk struct {
 	Extra    string // the user's own instructions for all commands
 	History  []agent.Message
 
+	// Accept says what is still wrong with a valid change, such as a repair
+	// that keeps the part that failed to build. The AI gets to correct it.
+	Accept func(*Checked) error
+
 	// Drafted gets the answer and the changed files while the check still runs,
 	// and nothing if the check found something that has to be repaired.
 	Drafted func(answer string, files []repo.Change)
@@ -68,6 +72,9 @@ const RepairBuild = `Find the reason in the log and repair it. The user saw that
 - Then one point on what you changed and what the user gains or loses by it, and one on whether the change is only needed until the fault is fixed elsewhere, so that they can take it back later. If an update brought the fault, add that they can also answer no and keep their current versions for now.
 - The last line is "Log: " and then the one line of the log that shows the reason, copied exactly. noa shows it to the user as it is and takes it out of your answer.
 If you cannot find a repair, say why and change nothing, and still end with the line of the log`
+
+// NoRepair asks for another repair, after one that cannot work.
+const NoRepair = "The configuration is valid, but the change does not repair the build. Change it so that the part that failed is left out or builds, then give the complete answer again, in the same form, without mentioning this"
 
 // Say sends a message and returns the answer. The second value is set if the
 // configuration was changed and is valid.
@@ -104,6 +111,10 @@ func (t *Talk) Say(ctx context.Context, text string) (string, *Checked, error) {
 			t.Drafted(answer, files)
 		}
 		checked, err := t.Session.Check(ctx)
+		problem := "The configuration is not valid. " + Repair
+		if err == nil && t.Accept != nil {
+			err, problem = t.Accept(checked), NoRepair
+		}
 		if err == nil {
 			return answer, checked, nil
 		}
@@ -113,7 +124,7 @@ func (t *Talk) Say(ctx context.Context, text string) (string, *Checked, error) {
 		if ctx.Err() != nil || repairs == maxRepairs {
 			return answer, nil, fmt.Errorf(lang.T("the change does not work yet: %w"), err)
 		}
-		t.History = append(t.History, agent.Message{User: true, Text: t.Problem("The configuration is not valid. "+Repair, err)})
+		t.History = append(t.History, agent.Message{User: true, Text: t.Problem(problem, err)})
 	}
 }
 

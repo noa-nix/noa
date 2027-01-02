@@ -117,6 +117,7 @@ var deScreen = map[string]string{
 	"\nChecked and valid: %s. Nothing was applied.":                                    "\nGeprüft und gültig: %s. Es wurde nichts übernommen.",
 	"The check found more than you saw when you agreed, so please look again.":         "Die Prüfung hat mehr gefunden, als du bei deiner Zustimmung gesehen hast. Bitte sieh noch einmal nach.",
 	"Nothing is left to apply.":                                                        "Es ist nichts mehr zu übernehmen.",
+	"it still builds %s, which failed":                                                 "es würde wieder %s bauen, was fehlgeschlagen ist",
 	"From the log":                                                                     "Aus dem Protokoll",
 	"The repair":                                                                       "Die Reparatur",
 	"Done. It is active.":                                                              "Fertig. Es ist aktiv.",

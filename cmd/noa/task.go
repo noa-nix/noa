@@ -45,7 +45,7 @@ type app struct {
 	asked   bool                                // the user saw the change while the check was running
 	agreed  bool                                // and said yes
 	fixing  bool                                // the AI repairs a failed build
-	failed  string                              // the system that did not build
+	failed  string                              // the derivation that did not build
 	log     []string                            // of the build that failed
 	repair  *repair                             // the next approval is for it
 	applied bool                                // a change is active
@@ -542,6 +542,10 @@ func (a *app) think(ctx context.Context, name, message string) (string, *assist.
 		}
 	}
 	defer func() { a.talk.Drafted = nil }()
+	if a.fixing {
+		a.talk.Accept = a.repairs
+		defer func() { a.talk.Accept = nil }()
+	}
 	answer, checked, err := a.talk.Say(checking, message)
 	end()
 	if ctx.Err() == nil { // otherwise it stays visible what was stopped
@@ -627,9 +631,7 @@ func (a *app) converse(ctx context.Context, message string, fixed bool) error {
 		}
 		var log []string
 		if a.fixing {
-			if answer, log = a.explained(answer); checked != nil && checked.Drv == a.failed {
-				checked = nil // the AI changed nothing, so it would fail again
-			}
+			answer, log = a.explained(answer)
 			if checked == nil && ctx.Err() == nil && !errors.Is(err, errDeclined) {
 				a.quote(log) // there is no approval to show it
 			}
@@ -976,13 +978,22 @@ func (a *app) built(p *plan, c *assist.Checked, j *job) {
 func (a *app) failure(p *plan, c *assist.Checked, j *job) error {
 	a.failed, a.log = c.Drv, nil
 	if f := j.tracker.Failures; len(f) > 0 {
-		a.log = f[0].Log
+		a.failed, a.log = f[0].Drv, f[0].Log
 	}
 	p.Do(func() { p.Question, p.Note = "", "" })
 	a.Keep()
 	a.Raw("")
 	go desktop.Tell(lang.F("%s: something could not be built", a.host), lang.T("noa is looking for a fix."))
 	return j.err
+}
+
+// repairs tells if a change can repair the failed build: a build that
+// failed fails again, so it must not be in the plan any more.
+func (a *app) repairs(c *assist.Checked) error {
+	if c.Drv == a.failed || slices.Contains(c.Plan.Build, a.failed) {
+		return errors.New(lang.F("it still builds %s, which failed", assist.Printable(nix.Name(a.failed))))
+	}
+	return nil
 }
 
 // quote shows the lines of a log.

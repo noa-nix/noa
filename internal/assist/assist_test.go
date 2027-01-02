@@ -203,6 +203,41 @@ func TestErrorsAreRepairedBeforeTheUserSeesThem(t *testing.T) {
 	}
 }
 
+func TestAChangeThatDoesNotRepairTheBuildGoesBackToTheAI(t *testing.T) {
+	s := session(t)
+	write := func(text string) func(agent.Request) string {
+		return func(agent.Request) string {
+			if _, err := call(t, s, "write_file", map[string]string{"path": "host.nix", "content": text}); err != nil {
+				t.Error(err)
+			}
+			return "answer " + text
+		}
+	}
+	p := &scripted{t: t, steps: []func(agent.Request) string{write("same"), func(r agent.Request) string {
+		if last := r.History[len(r.History)-1].Text; !strings.Contains(last, "still builds doc") {
+			t.Error("message to the AI:", last)
+		}
+		return write("fine")(r)
+	}}}
+	talk := &Talk{Session: s, Chain: &agent.Chain{Providers: []agent.Provider{p}}}
+	talk.Accept = func(c *Checked) error {
+		if strings.Contains(string(c.Files[0].After), "same") {
+			return errors.New("it still builds doc")
+		}
+		return nil
+	}
+	answer, checked, err := talk.Say(t.Context(), "repair it")
+	if err != nil || checked == nil || answer != "answer fine" || p.n != 2 {
+		t.Errorf("%q %v %v %d", answer, checked, err, p.n)
+	}
+	// It gives up like with an invalid configuration
+	p = &scripted{t: t, steps: []func(agent.Request) string{write("same"), write("same "), write("same  ")}}
+	talk.Chain = &agent.Chain{Providers: []agent.Provider{p}}
+	if _, checked, err = talk.Say(t.Context(), "repair it"); err == nil || !strings.Contains(err.Error(), "still builds doc") || checked != nil || p.n != 3 {
+		t.Errorf("%v %v %d", checked, err, p.n)
+	}
+}
+
 func TestRank(t *testing.T) {
 	names := []string{"syncthing-tray", "gnome-syncthing", "syncthing", "other"}
 	got := best(names, 3, func(n string) int { return rank(n, "", "syncthing") })

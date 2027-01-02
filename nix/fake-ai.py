@@ -23,12 +23,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         asked = [m["content"] for m in body["messages"] if m["role"] == "user"]
         # A failed build of this request is repaired, if its log reached the AI
         repair = any("host.nix := fixable" in m for m in asked) and "building it failed" in asked[-1] and "FileNotFoundError: search_scorer.js" in asked[-1]
+        # The first repair keeps the part that failed, the second one works
+        again = any("host.nix := fixable" in m for m in asked) and "still builds manual-1.0-doc" in asked[-1]
         if last["role"] == "tool" and body["messages"][-2]["tool_calls"][0]["function"]["name"] == "read_log":
             message["content"] = "The log says: " + said
-        elif last["role"] == "tool" and repair:
+        elif last["role"] == "tool" and (repair or again):
             message["content"] = "The manual could not be built.\n\n- It is left out.\n\nLog: FileNotFoundError: search_scorer.js"
-        elif last["role"] == "user" and repair:
-            call = {"id": "1", "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"path": "host.nix", "content": "warn"})}}
+        elif last["role"] == "user" and (repair or again):
+            content = "warn" if again else "still-broken"
+            call = {"id": "1", "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"path": "host.nix", "content": content})}}
             message = {"role": "assistant", "content": "", "tool_calls": [call]}
         elif last["role"] == "user" and said == "how many":
             message["content"] = f"I see {len(body['messages'])} messages."
