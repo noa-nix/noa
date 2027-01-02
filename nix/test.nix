@@ -27,6 +27,12 @@ let
             systems = builtins.fromJSON (builtins.readFile ./systems.json);
             kind = builtins.replaceStrings [ "\n" ] [ "" ] (builtins.readFile ./host.nix);
             secret = builtins.readFile ./secrets/pw;
+            manual = derivation {
+              name = "manual-1.0-doc";
+              system = "x86_64-linux";
+              builder = path "${bash}/bin/bash";
+              args = [ "-c" "echo 'FileNotFoundError: search_scorer.js'; echo; echo 'The full traceback has been saved.'; echo; echo 'To report this error, open an issue.'; echo 'Please also report a user error.'; exit 2" ];
+            };
             download = url: derivation {
               name = "download";
               system = "builtin";
@@ -53,12 +59,9 @@ let
             extra =
               if kind == "plain" then download "http://127.0.0.1:8765/''${secret}"
               else if kind == "hidden" then download "http://127.0.0.1:8765/x''${builtins.hashString "md5" secret}"
-              else if kind == "broken" || kind == "fixable" then derivation {
-                name = "manual-1.0-doc";
-                system = "x86_64-linux";
-                builder = path "${bash}/bin/bash";
-                args = [ "-c" "echo 'FileNotFoundError: search_scorer.js'; echo; echo 'The full traceback has been saved.'; echo; echo 'To report this error, open an issue.'; echo 'Please also report a user error.'; exit 2" ];
-              }
+              else if kind == "broken" || kind == "fixable" then manual
+              # another system, with the same part that fails
+              else if kind == "still-broken" then "''${manual} again"
               else "";
           };
       };
@@ -266,7 +269,9 @@ testers.runNixOSTest {
             assert state() == before, (state(), before)
 
         with subtest("the repair of a failed build quotes the log"):
-            out = noa("host.nix := fixable", "y", "y")
+            out = noa("host.nix := fixable", "y", "Y")
+            # The first repair still has the part that failed, so the AI tries again before anything is built
+            assert out.count("manual-1.0-doc could not be built") == 1, out
             assert re.search(r"From the log\s+FileNotFoundError: search_scorer.js\s+The repair\s+Changed file +host.nix", out), out
             assert "The manual could not be built" in out and "Log:" not in out, out
             assert not re.search(r"^   To report this error", out, re.M), out
